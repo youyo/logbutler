@@ -314,7 +314,7 @@ describe("MCP API handler (/mcp の下流)", () => {
 });
 
 describe("添付アップロードの URL 経路(UPLOAD_BUCKET。ADR 0018)", () => {
-  const PREPARE = "logbutler_issue_attachment_upload_prepare";
+  const PREPARE = "logbutler_issue_attachment_prepare";
   const withoutBucket = () => {
     const { UPLOAD_BUCKET: _omit, ...rest } = env as unknown as Record<string, unknown>;
     return rest;

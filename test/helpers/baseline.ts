@@ -287,7 +287,7 @@ export const ALLOWED_EXTRA: readonly string[] = [
     ["add", "update", "delete"].map((a) => `logbutler_${r}_${a}`),
   ),
   // ADR 0018: 添付アップロードの URL 発行(logvalet にない)。UPLOAD_BUCKET の binding がある Worker だけが公開する。
-  "logbutler_issue_attachment_upload_prepare",
+  "logbutler_issue_attachment_prepare",
   // ADR 0019: 上流の公開リポジトリへの issue 起票の案内(logvalet にない)。issue は作らず、GitHub とも通信しない。
   "logbutler_feedback",
 ];

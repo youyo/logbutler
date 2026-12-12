@@ -112,7 +112,7 @@ const M06_TOOLS = ["notification_list", "notification_count", "project_users"].m
 const ADR16_TOOLS = ["issue_delete"].map((n) => `logbutler_${n}`);
 
 /** ADR 0018 の添付アップロード URL の発行。logvalet に無い(UPLOAD_BUCKET の binding がある Worker だけが公開する)。 */
-const ADR18_TOOLS = ["issue_attachment_upload_prepare"].map((n) => `logbutler_${n}`);
+const ADR18_TOOLS = ["issue_attachment_prepare"].map((n) => `logbutler_${n}`);
 
 /** ADR 0019 の feedback(上流への issue 起票の案内)。logvalet に無い。 */
 const ADR19_TOOLS = ["feedback"].map((n) => `logbutler_${n}`);
@@ -188,13 +188,11 @@ describe("tools/list スナップショット", () => {
   });
 
   it("prepare は WriteIdempotent(冪等キャッシュで包まない)で、注釈だけ idempotentHint=false。toolset は issue、read_only では隠れ、max_response_tokens は付かない(ADR 0018)", async () => {
-    const def = ALL_TOOLS.find((t) => t.name === "logbutler_issue_attachment_upload_prepare");
+    const def = ALL_TOOLS.find((t) => t.name === "logbutler_issue_attachment_prepare");
     expect(def?.category).toBe("WriteIdempotent");
     expect(def?.toolset).toBe("issue");
     expect(def?.responseLimit).toBe(false);
-    const listed = (await listTools()).find(
-      (t) => t.name === "logbutler_issue_attachment_upload_prepare",
-    );
+    const listed = (await listTools()).find((t) => t.name === "logbutler_issue_attachment_prepare");
     expect(listed?.annotations).toMatchObject({
       readOnlyHint: false,
       destructiveHint: false,
@@ -203,7 +201,7 @@ describe("tools/list スナップショット", () => {
     expect(Object.keys((listed?.inputSchema.properties ?? {}) as object)).toEqual([]);
     expect(
       selectTools(ALL_TOOLS, { toolsets: "all", readOnly: true }).map((t) => t.name),
-    ).not.toContain("logbutler_issue_attachment_upload_prepare");
+    ).not.toContain("logbutler_issue_attachment_prepare");
   });
 
   it("M06 の 3 ツールは読み取り専用で、notification_* は notification、project_users は project の toolset", async () => {

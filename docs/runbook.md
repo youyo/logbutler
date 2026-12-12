@@ -25,7 +25,7 @@ Logbutler(Backlog 用 Remote MCP サーバー)を、自分の Cloudflare アカ�
 | `BACKLOG_SPACE_HOST` | Variable `LOGBUTLER_BACKLOG_SPACE_HOST` | `<space>.backlog.com` | スキーム・スラッシュなし |
 | `PUBLIC_BASE_URL` | Variable `LOGBUTLER_PUBLIC_BASE_URL` | `https://<domain>` | https のオリジン。末尾スラッシュ・パスなし。issuer とトークンの audience の元 |
 | カスタムドメイン(任意) | Variable `LOGBUTLER_CUSTOM_DOMAIN` | `<domain>` | あれば `custom_domain` の route になり workers.dev は無効。なければ workers.dev で公開。デプロイ時に DNS と証明書が作られる(そのホスト名に既存の DNS レコードがあると失敗するので先に消す) |
-| 添付アップロード用の R2 バケット(任意) | Variable `LOGBUTLER_UPLOAD_BUCKET_NAME` | `logbutler-uploads` | 添付を URL 経由で受け取る経路(ADR 0018)。あれば binding `UPLOAD_BUCKET` として付く。なければ binding ごと外れ、`issue_attachment_upload_prepare` が出ない(base64 の経路は動く)。使うなら手順 2-4 の**ライフサイクルルールが必須** |
+| 添付アップロード用の R2 バケット(任意) | Variable `LOGBUTLER_UPLOAD_BUCKET_NAME` | `logbutler-uploads` | 添付を URL 経由で受け取る経路(ADR 0018)。あれば binding `UPLOAD_BUCKET` として付く。なければ binding ごと外れ、`issue_attachment_prepare` が出ない(base64 の経路は動く)。使うなら手順 2-4 の**ライフサイクルルールが必須** |
 | `BACKLOG_CLIENT_ID` | Secret `BACKLOG_CLIENT_ID` | Backlog が発行 | コミットしない。Worker の secret としてデプロイ時に投入される |
 | `BACKLOG_CLIENT_SECRET` | Secret `BACKLOG_CLIENT_SECRET` | Backlog が発行 | 同上 |
 | Cloudflare API トークン | Secret `CLOUDFLARE_API_TOKEN` | 手順 2-2 | |
@@ -278,7 +278,7 @@ grant を消すと、そのユーザーの MCP トークンは使えなくなり
 | ツールが `permission_error`(403) / `not_found`(404) | そのユーザーの Backlog 権限・存在しない ID |
 | ツールが `api_error`(`retryable: false`)で「範囲を絞る」 | 1 回の呼び出しの Backlog API 上限を超えた。対象のプロジェクトや期間を絞る。無料プランの subrequest 上限(50)に当たっている可能性もある(manual-verification V13) |
 | `response_too_large` | 応答がサイズ上限を超えた。絞り込むか `max_response_tokens` を指定する(ADR 0007) |
-| `issue_attachment_upload_prepare` が出ない | R2 の binding が無い(`LOGBUTLER_UPLOAD_BUCKET_NAME` が未設定)。設定すれば次のデプロイで出る(ADR 0018) |
+| `issue_attachment_prepare` が出ない | R2 の binding が無い(`LOGBUTLER_UPLOAD_BUCKET_NAME` が未設定)。設定すれば次のデプロイで出る(ADR 0018) |
 | `PUT /uploads/<id>` が 404 / 409 / 411 / 413 | 404: PUT の受付期限切れ(prepare から 60 秒。prepare からやり直す)・未発行・binding なし。409: 2 回目の PUT。411: `Content-Length` が無い(`curl -T` は付ける)。413: 20 MiB 超え。400: 0 バイト、または送った大きさが `Content-Length` と違う。503: R2 の障害や送信の中断(何も保存されないので、prepare から 60 秒以内なら同じ URL で再送できる) |
 | `issue_attachment_upload`(`upload_id`)が `retryable: true` | 未アップロード・処理中・Backlog の失敗。同じ引数で再試行すれば、二重に添付せずに続きから完了する(ADR 0018)。`not_found`(`retryable: false`)は期限切れ(PUT の成功から 15 分超、または PUT されないまま 60 秒超)・別人の upload_id で、prepare からやり直す |
 | 認可画面でエラー | `redirect_uri` の不一致(Backlog のアプリ設定の `https://<domain>/callback`)、`PUBLIC_BASE_URL` の誤りが多い。`mise run verify:oauth` の `metadata` 段階が `PUBLIC_BASE_URL` と接続先の食い違いを検出する |

@@ -57,7 +57,7 @@ export interface AttachRequest {
   safeName: string;
 }
 
-const PREPARE_HINT = "Call logbutler_issue_attachment_upload_prepare to get a new upload URL.";
+const PREPARE_HINT = "Call logbutler_issue_attachment_prepare to get a new upload URL.";
 
 /** 存在しない・期限切れ・他人のもの。どれも同じにして、存在を教えない。 */
 function notFound(): LogbutlerError {
@@ -264,7 +264,7 @@ async function linkToIssue(
       // 「claim と違う」になるので、この upload_id はもう使えないことを伝える(コードと retryable は Backlog のまま)。
       throw new LogbutlerError(
         e.code,
-        `${e.message} The file was not attached to ${req.issueKey}. This upload_id can no longer be used; start over from logbutler_issue_attachment_upload_prepare.`,
+        `${e.message} The file was not attached to ${req.issueKey}. This upload_id can no longer be used; start over from logbutler_issue_attachment_prepare.`,
         e.retryable,
       );
     }

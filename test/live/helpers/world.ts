@@ -63,7 +63,7 @@ export function loadSnapshotTools(): World["snapshotTools"] {
  * - Wiki: このスペースで有効化できない(Backlog 側で EOL)ため。ユーザーが別環境で試し、不具合は issue にする。
  */
 /** 添付アップロードの URL 発行(ADR 0018)。デプロイ先に R2 の UPLOAD_BUCKET があるときだけ公開される。 */
-export const UPLOAD_PREPARE = "logbutler_issue_attachment_upload_prepare";
+export const UPLOAD_PREPARE = "logbutler_issue_attachment_prepare";
 
 export const OUT_OF_SCOPE: Record<string, string> = {
   [UPLOAD_PREPARE]:
