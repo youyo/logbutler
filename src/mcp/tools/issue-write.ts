@@ -472,12 +472,12 @@ function decodeUpload(base64: string): Uint8Array<ArrayBuffer> {
 
 /** 添付アップロードの URL 経路(ADR 0018)の案内。prepare の description と応答に同じことを書く。 */
 const UPLOAD_URL_GUIDE =
-  "The upload_url is a secret upload URL (do not share or log it), valid for 60 seconds: start the PUT within 60 seconds (e.g. curl -sS --fail -T <path> '<upload_url>'); if the PUT returns 404, call logbutler_issue_attachment_upload_prepare again. Then, within 15 minutes after the PUT succeeded, call logbutler_issue_attachment_upload with issue_key, file_name and upload_id.";
+  "The upload_url is a secret upload URL (do not share or log it), valid for 60 seconds: start the PUT within 60 seconds (e.g. curl -sS --fail -T <path> '<upload_url>'); if the PUT returns 404, call logbutler_issue_attachment_prepare again. Then, within 15 minutes after the PUT succeeded, call logbutler_issue_attachment_upload with issue_key, file_name and upload_id.";
 
 export const issueAttachmentUploadPrepare = defineTool({
-  name: "logbutler_issue_attachment_upload_prepare",
+  name: "logbutler_issue_attachment_prepare",
   title: "添付ファイルアップロード URL 発行",
-  description: `Prepare a file upload without base64: returns upload_id, upload_url (max ${MAX_URL_UPLOAD_BYTES} bytes) and expires_at (the deadline to start the PUT). ${UPLOAD_URL_GUIDE} For clients that can run a shell command (e.g. curl).`,
+  description: `Issue an upload URL (upload_url) for attaching a file without base64: returns upload_id, upload_url (max ${MAX_URL_UPLOAD_BYTES} bytes) and expires_at (the deadline to start the PUT). ${UPLOAD_URL_GUIDE} For clients that can run a shell command (e.g. curl).`,
   // 冪等キャッシュ(WriteNonIdempotent)で包むと、同じ URL が 5 分間返り、capability URL が `idem:` に残る。
   // 呼ぶたびに別の URL を発行するので、注釈だけ idempotentHint=false にする(ADR 0018)。
   category: "WriteIdempotent",
@@ -515,7 +515,7 @@ export const issueAttachmentUpload = defineTool({
   title: "添付ファイルアップロード",
   // logvalet の説明文から file_paths（サーバー上のパス）の記述を除いた。Workers にはファイルシステムがない。
   description:
-    "Upload a file and attach it to an issue. Specify file_name + file_content_base64 (inline base64 content, decoded size <= 4MB), or file_name + upload_id (from logbutler_issue_attachment_upload_prepare, after the file was PUT to its upload_url). mime_type is currently advisory and not forwarded to Backlog.",
+    "Upload a file and attach it to an issue. Specify file_name + file_content_base64 (inline base64 content, decoded size <= 4MB), or file_name + upload_id (from logbutler_issue_attachment_prepare, after the file was PUT to its upload_url). mime_type is currently advisory and not forwarded to Backlog.",
   category: "WriteNonIdempotent",
   toolset: "issue",
   inputSchema: z.object({
@@ -527,7 +527,7 @@ export const issueAttachmentUpload = defineTool({
       "Base64-encoded file content for inline upload. Decoded size must be <= 4MB.",
     ),
     upload_id: optStr(
-      "upload_id from logbutler_issue_attachment_upload_prepare (the file must already be PUT to its upload_url). Mutually exclusive with file_content_base64.",
+      "upload_id from logbutler_issue_attachment_prepare (the file must already be PUT to its upload_url). Mutually exclusive with file_content_base64.",
     ),
     mime_type: optStr(
       "MIME type hint (e.g. image/png). Advisory only; Backlog determines content type from filename.",

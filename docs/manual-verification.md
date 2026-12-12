@@ -254,7 +254,7 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 
 ## F. 添付アップロードの URL 経路(ADR 0018)
 
-前提: runbook の手順 2-4(R2 バケット・ライフサイクルルール・`LOGBUTLER_UPLOAD_BUCKET_NAME`)を終えてデプロイし、`tools/list` に `logbutler_issue_attachment_upload_prepare` が出ていること。書き込みは検証用プロジェクトでだけ行う。upload_id / upload_url(秘密の URL)を表・Issue・チャットに貼らない。
+前提: runbook の手順 2-4(R2 バケット・ライフサイクルルール・`LOGBUTLER_UPLOAD_BUCKET_NAME`)を終えてデプロイし、`tools/list` に `logbutler_issue_attachment_prepare` が出ていること。書き込みは検証用プロジェクトでだけ行う。upload_id / upload_url(秘密の URL)を表・Issue・チャットに貼らない。
 
 ### V18 通しの流れと、条件付き put の実環境での原子性
 
@@ -334,6 +334,16 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 期待結果: (a) は消える(推測)、(b) は消えない。消えるなら仕様 §7.1 の 11(バッククォートで囲む)が正しい。(a) も消えないなら、囲むルールは緩めてよい(cto の再審議)。
 - 結果: (a) [ 消える / 見える ] ／ (b) [ 見える / 消える ] ／ (c) [ 見える / 消える ] ／ 判定 [ OK(仕様どおり) / 要対応(cto の再審議) ] ／ メモ:
 
+## H. ツール名の長さ(ADR 0020)
+
+### V27 Portal の「ツール名が 40 文字を超える」警告が消えていること
+
+- 出典: [ADR 0020](adr/0020-tool-name-length.md)(未検証の前提 1)
+- 目的: ツール名を 40 文字以内にそろえたデプロイで、Cloudflare MCP server portals の「ツール名が 40 文字を超えている」警告が消えていること。警告の閾値が上流のツール名の長さそのものか(観測からの推測)を確かめる。
+- 手順: (1) 下流へデプロイし、`tools/list` の全ツール名が 40 文字以内で、`logbutler_issue_attachment_prepare` が出ている(R2 の binding がある場合)ことを確かめる。(2) Portal で Logbutler を登録し直す(または再同期する)。(3) Portal の警告が消えていることを確かめる。(4) 警告が残る場合は、警告に出る名前と文字数を記録する(`{server_id}_` の接頭辞を含む長さか、上流のツール名か)。
+- 期待結果: 警告が出ない。残るなら、残るツール名の文字数から閾値を推定し、ADR 0020 を見直す(cto の再審議)。
+- 結果: 全ツール名 40 文字以内 [ はい / いいえ: ] ／ Portal の警告 [ 消えた / 残った: ] ／ 判定 [ OK / NG(cto の再審議) ] ／ メモ:
+
 ---
 
 ## 名前の長さ上限(実測)
@@ -378,4 +388,5 @@ Logbutler 本体(src)は長さを検証せず、Backlog の応答(`api_error` �
 | V24 | R2 のライフサイクルルールと binding なしでの動作 | ADR 0018 |
 | V25 | claude.ai のチャットで、固定 URL とコピー用の本文から feedback の issue を作成できる(仕様の U4) | ADR 0019 |
 | V26 | 山かっこのプレースホルダの GitHub での描画(仕様の U5) | ADR 0019 |
+| V27 | Portal の「ツール名が 40 文字を超える」警告が消えること | ADR 0020 |
 | P1〜P5 | Portal を使う場合の (a)〜(e) | ADR 0002 / 0008 / 0009 |

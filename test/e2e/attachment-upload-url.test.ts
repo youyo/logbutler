@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 const API = `${BACKLOG_HOST}/api/v2`;
-const PREPARE = "logbutler_issue_attachment_upload_prepare";
+const PREPARE = "logbutler_issue_attachment_prepare";
 const UPLOAD = "logbutler_issue_attachment_upload";
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 

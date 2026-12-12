@@ -369,7 +369,7 @@ describe("E2E 9: 読み取りツール(M03)が OAuth 済みトークンの /mcp 
         "logbutler_issue_attachment_download",
         "logbutler_issue_attachment_list",
         "logbutler_issue_attachment_upload",
-        "logbutler_issue_attachment_upload_prepare", // ADR 0018(UPLOAD_BUCKET あり)
+        "logbutler_issue_attachment_prepare", // ADR 0018(UPLOAD_BUCKET あり)
         "logbutler_issue_comment_add",
         "logbutler_issue_comment_list",
         "logbutler_issue_comment_update",

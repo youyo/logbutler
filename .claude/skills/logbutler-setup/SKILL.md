@@ -183,7 +183,7 @@ description: Logbutler の下流リポジトリ(upstream を fork / ミラーし
 - [ ] `https://<domain>/healthz` が 200。503 なら本文の `missing` / `invalid` が直す項目(ADR 0010、runbook §5-5。停止条件の表に従う)
 - [ ] `https://<domain>/.well-known/oauth-protected-resource/mcp` の `resource` が `https://<domain>/mcp`
 - [ ] `mise run verify:oauth -- https://<domain>/mcp` の**全段階が OK**(ブラウザで Backlog にログインして同意するのは運用者。出力の扱いは「秘密値の扱い」。状態ファイル `.verify-oauth.local.json` は開かない)
-- [ ] (R2 を使う場合)`tools/list` に `logbutler_issue_attachment_upload_prepare` が出る。添付の通しの確認は manual-verification の V18(検証用プロジェクトでだけ。運用者の許可があるとき)
+- [ ] (R2 を使う場合)`tools/list` に `logbutler_issue_attachment_prepare` が出る。添付の通しの確認は manual-verification の V18(検証用プロジェクトでだけ。運用者の許可があるとき)
 - [ ] MCP クライアントからつないで `logbutler_user_me` が自分の Backlog ユーザーを返す。例: `claude mcp add --transport http logbutler https://<domain>/mcp`。ツールの絞り込み(`toolsets` / `read_only`)は README の「接続 URL のクエリ」を見る
 
 Secrets の中身が正しいか(client id / secret の誤りなど)は、ここで初めて分かる。`verify:oauth` が認可の段階で失敗したら、Secret の再投入が必要かもしれないが、再投入と再デプロイは運用者の承認の上で行う。

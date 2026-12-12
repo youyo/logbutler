@@ -225,7 +225,7 @@ describe("E2E 10: 書き込みツール(M04)が OAuth 済みトークンの /mcp
       "issue_delete",
       "watching_delete",
       // ADR 0018: テストの Worker は UPLOAD_BUCKET を持つので公開される(WriteIdempotent)
-      "issue_attachment_upload_prepare",
+      "issue_attachment_prepare",
     ].map((n) => `logbutler_${n}`);
 
     const rw = (await rpcWith("false", "tools/list", {})).result?.tools?.map((t) => t.name) ?? [];

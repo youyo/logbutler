@@ -51,11 +51,11 @@ MCP クライアント(Portal など)
 
 ## ツール(89 個)
 
-`toolsets` で絞り込める(下の「接続 URL のクエリ」)。書き込み・破壊的ツールは `read_only=true` で非公開にできる。`issue_attachment_upload_prepare` は R2 の binding(`UPLOAD_BUCKET`)がある Worker だけが公開する(無ければ 88 個。ADR 0018)。`project_settings`(カテゴリー・バージョン・状態・カスタム属性の追加・更新・削除。Backlog の管理者権限が必要)も既定で公開され、`read_only=true` で隠れる(ADR 0013)。`feedback` は、Logbutler の不具合・要望・質問を上流の公開リポジトリ(youyo/logbutler)に GitHub issue として起票するための案内(作成先・本文テンプレート・匿名化ルール・作り方)を返す。issue は作らず、GitHub とも通信しない(エージェントが gh や GitHub の MCP で起票すること自体は、このサーバーでは止められない)。読み取り専用なので `read_only=true` でも見えるが、`toolsets` で絞ると消える(使うなら `feedback` を足す。ADR 0019)。
+`toolsets` で絞り込める(下の「接続 URL のクエリ」)。書き込み・破壊的ツールは `read_only=true` で非公開にできる。`issue_attachment_prepare` は R2 の binding(`UPLOAD_BUCKET`)がある Worker だけが公開する(無ければ 88 個。ADR 0018)。`project_settings`(カテゴリー・バージョン・状態・カスタム属性の追加・更新・削除。Backlog の管理者権限が必要)も既定で公開され、`read_only=true` で隠れる(ADR 0013)。`feedback` は、Logbutler の不具合・要望・質問を上流の公開リポジトリ(youyo/logbutler)に GitHub issue として起票するための案内(作成先・本文テンプレート・匿名化ルール・作り方)を返す。issue は作らず、GitHub とも通信しない(エージェントが gh や GitHub の MCP で起票すること自体は、このサーバーでは止められない)。読み取り専用なので `read_only=true` でも見えるが、`toolsets` で絞ると消える(使うなら `feedback` を足す。ADR 0019)。
 
 | toolset | 件数 | ツール(接頭辞 `logbutler_` を省略) |
 |---|---|---|
-| `issue` | 16 | `issue_get` `issue_list` `issue_comment_list` `issue_attachment_list` `issue_attachment_download` `issue_related_list` `issue_create` `issue_update` `issue_comment_add` `issue_comment_update` `issue_related_add` `issue_related_delete` `issue_attachment_delete` `issue_attachment_upload` `issue_attachment_upload_prepare` `issue_delete` |
+| `issue` | 16 | `issue_get` `issue_list` `issue_comment_list` `issue_attachment_list` `issue_attachment_download` `issue_related_list` `issue_create` `issue_update` `issue_comment_add` `issue_comment_update` `issue_related_add` `issue_related_delete` `issue_attachment_delete` `issue_attachment_upload` `issue_attachment_prepare` `issue_delete` |
 | `project` | 4 | `project_get` `project_list` `project_conventions` `project_users` |
 | `user` | 3 | `user_me` `user_list` `user_get` |
 | `activity` | 2 | `activity_list` `user_activity` |
@@ -78,7 +78,7 @@ MCP クライアント(Portal など)
 
 `issue_attachment_upload` は 2 通りで使える。base64(`file_content_base64`、4 MiB まで)と、LLM に base64 を書き出させない URL 経路(`upload_id`、20 MiB まで。ADR 0018)。URL 経路は shell から Worker に届くクライアント(Claude Code など)向けで、R2 の binding(`UPLOAD_BUCKET`)があるときだけ使える。
 
-1. `issue_attachment_upload_prepare` を呼ぶ(引数なし)。`upload_id`・`upload_url`・`expires_at`・`max_bytes`・`curl` が返る。`upload_url` は **60 秒間有効な秘密の URL**(知っていれば誰でも 1 回だけ PUT できる)なので、共有・記録しない。`expires_at` は PUT を始める期限。
+1. `issue_attachment_prepare` を呼ぶ(引数なし)。`upload_id`・`upload_url`・`expires_at`・`max_bytes`・`curl` が返る。`upload_url` は **60 秒間有効な秘密の URL**(知っていれば誰でも 1 回だけ PUT できる)なので、共有・記録しない。`expires_at` は PUT を始める期限。
 2. 60 秒以内に、shell で `curl -sS --fail -T <path> '<upload_url>'` を実行する(PUT。2 回目は 409。期限切れは 404 なので prepare からやり直す)。
 3. PUT の成功から 15 分以内に、`issue_attachment_upload` に `issue_key`・`file_name`・`upload_id` を渡す。失敗しても、`retryable: true` のエラーなら同じ引数で再試行できる(二重に添付しない)。
 
@@ -120,7 +120,7 @@ mise run dev            # wrangler dev
 | `PUBLIC_BASE_URL` | var | この Worker の公開オリジン(例 `https://logbutler.example.com`)。issuer とリソース識別子になる |
 | `BACKLOG_CLIENT_ID` | secret | Backlog OAuth クライアント ID |
 | `BACKLOG_CLIENT_SECRET` | secret | Backlog OAuth クライアントシークレット |
-| `UPLOAD_BUCKET` | R2(任意) | 添付アップロードの URL 経路の一時置き場(ADR 0018)。無くても動く(`issue_attachment_upload_prepare` が出ず、`/uploads/*` は 404)。デプロイでは `LOGBUTLER_UPLOAD_BUCKET_NAME` で指定し、ライフサイクルルールが必須(runbook) |
+| `UPLOAD_BUCKET` | R2(任意) | 添付アップロードの URL 経路の一時置き場(ADR 0018)。無くても動く(`issue_attachment_prepare` が出ず、`/uploads/*` は 404)。デプロイでは `LOGBUTLER_UPLOAD_BUCKET_NAME` で指定し、ライフサイクルルールが必須(runbook) |
 
 ### 接続 URL のクエリとツール引数(クライアントが決める設定)
 

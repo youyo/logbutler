@@ -12,7 +12,7 @@ Claude Code のように shell から Worker に届くクライアントなら�
 
 ### 手順
 
-1. `logbutler_issue_attachment_upload_prepare`(引数なし)が `{upload_id, upload_url, expires_at, max_bytes, curl, instructions}` を返す。`upload_url` は `{PUBLIC_BASE_URL}/uploads/<upload_id>`、`curl` は `curl -sS --fail -T <path> '<upload_url>'`。`expires_at` は **PUT を始める期限**(prepare から 60 秒)。description と `instructions` に「秘密のアップロード URL で、60 秒有効。PUT が 404 なら prepare からやり直す。完了(`logbutler_issue_attachment_upload` に `issue_key`・`file_name`・`upload_id` を渡す)は PUT の成功から 15 分以内」と書く。
+1. `logbutler_issue_attachment_upload_prepare`(**ADR 0020 で `logbutler_issue_attachment_prepare` に改名**: 名前の長さの上限 40 文字のため。以下の本文の旧名は決定当時のまま残す)(引数なし)が `{upload_id, upload_url, expires_at, max_bytes, curl, instructions}` を返す。`upload_url` は `{PUBLIC_BASE_URL}/uploads/<upload_id>`、`curl` は `curl -sS --fail -T <path> '<upload_url>'`。`expires_at` は **PUT を始める期限**(prepare から 60 秒)。description と `instructions` に「秘密のアップロード URL で、60 秒有効。PUT が 404 なら prepare からやり直す。完了(`logbutler_issue_attachment_upload` に `issue_key`・`file_name`・`upload_id` を渡す)は PUT の成功から 15 分以内」と書く。
 2. クライアントの shell が、prepare から 60 秒以内に `curl -T` で `PUT /uploads/<upload_id>` する(OAuth の外側。URL が capability)。
 3. PUT の成功(data の保存)から 15 分以内に、既存の `logbutler_issue_attachment_upload` に `upload_id` を渡して完了する。`upload_id` と `file_content_base64` は排他(両方・どちらも無しは `argument_error`)。`file_name` は必須で、base64 の経路と同じくベース名にする。base64 の経路の挙動は変えない。
 

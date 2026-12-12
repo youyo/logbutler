@@ -15,7 +15,7 @@ import {
 import { jsonResponse } from "../helpers/mock-fetch";
 import { callTool, formPairs, type Respond, type ToolRun } from "../helpers/tool-call";
 
-const PREPARE = "logbutler_issue_attachment_upload_prepare";
+const PREPARE = "logbutler_issue_attachment_prepare";
 const UPLOAD = "logbutler_issue_attachment_upload";
 const UID = 42;
 /** ツールの時刻(ToolContext.now)。PUT /uploads は実時刻で ticket の期限を見るので、実時刻に合わせる。 */
@@ -112,7 +112,7 @@ const unreachable = () => {
   throw new TypeError("network connection lost");
 };
 
-describe("logbutler_issue_attachment_upload_prepare", () => {
+describe("logbutler_issue_attachment_prepare", () => {
   it("upload_id(43 文字)・upload_url・expires_at(PUT を始める期限 = 60 秒後)・max_bytes・curl と次の手順を返し、Backlog は呼ばない", async () => {
     const run = await prepare(T0);
     expect(run.isError, run.text).toBe(false);
@@ -386,7 +386,7 @@ describe("issue_attachment_upload(upload_id)", () => {
       expect(run.json.error.retryable).toBe(false);
       expect(run.json.error.message).toMatch(/not attached/i);
       expect(run.json.error.message).toMatch(/can no longer be used/i);
-      expect(run.json.error.message).toContain("logbutler_issue_attachment_upload_prepare");
+      expect(run.json.error.message).toContain("logbutler_issue_attachment_prepare");
       expect((await readClaim(id))?.state).toBe("attached");
     });
 
@@ -397,7 +397,7 @@ describe("issue_attachment_upload(upload_id)", () => {
         "PATCH /issues/PROJ-1": () => jsonResponse({ errors: [{ message: "x", code: 11 }] }, 401),
       });
       expect(run.json.error.code).toBe("authentication_error");
-      expect(run.json.error.message).not.toContain("logbutler_issue_attachment_upload_prepare");
+      expect(run.json.error.message).not.toContain("logbutler_issue_attachment_prepare");
     });
   });
 
