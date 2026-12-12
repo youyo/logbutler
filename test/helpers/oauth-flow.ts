@@ -1,6 +1,7 @@
 import { exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import { jsonResponse, mockOutboundFetch, type RecordedCall } from "./mock-fetch";
+import { assertNotPastFakeClock } from "./real-clock";
 
 export const ORIGIN = "https://logbutler.test";
 export const MCP_URL = `${ORIGIN}/mcp`;
@@ -126,6 +127,7 @@ export interface TokenSet {
 
 /** /register → /authorize(同意)→ Backlog(モック)→ /callback → /token を通しで行う。 */
 export async function runAuthorizationFlow(target: FlowTarget = DEFAULT_TARGET) {
+  assertNotPastFakeClock();
   const { origin } = target;
   const clientId = await registerClient(undefined, target);
   const { verifier, challenge } = await pkcePair();
