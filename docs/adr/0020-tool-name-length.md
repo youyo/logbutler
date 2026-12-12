@@ -66,3 +66,4 @@ Portal の docs(<https://developers.cloudflare.com/cloudflare-one/access-control
 確認手順は [docs/manual-verification.md](../manual-verification.md) の V27。
 
 1. 警告の閾値は、上流のツール名の 40 文字である(観測からの推測)。`{server_id}_` を付けた後の長さで判定している場合、40 文字以内でも警告が出る可能性がある(V27)。
+   - **確認済み(2026-12-12)**: 下流でこの改名を取り込んでデプロイしたあと、Portal の画面で「40 文字を超えている」警告が消えたことを利用者が確かめた(V27 合格)。閾値は上流のツール名の長さという推測と矛盾しない。再審議条件には当たらない。
