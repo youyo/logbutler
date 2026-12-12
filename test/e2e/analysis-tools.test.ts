@@ -21,6 +21,7 @@ import {
   setupMocks,
   type TokenSet,
 } from "../helpers/oauth-flow";
+import { withRealDate } from "../helpers/real-clock";
 
 // 「今日」を固定する(2026-10-28 水曜 12:00 JST)。Date だけ差し替え、タイマーは本物のまま。
 beforeEach(async () => {
@@ -37,8 +38,11 @@ const API = `${BACKLOG_HOST}/api/v2`;
 
 async function loggedIn(handlers: Parameters<typeof mockOutboundFetch>[0]) {
   await setupMocks();
-  const flow = await runAuthorizationFlow();
-  const { access_token } = (await flow.tokenResponse.json()) as TokenSet;
+  // 認可フローは実時計で流す(偽の Date のままだと grant の KV expiration が過去になる)。トークン取得後に偽時刻へ戻る。
+  const { access_token } = await withRealDate(async () => {
+    const flow = await runAuthorizationFlow();
+    return (await flow.tokenResponse.json()) as TokenSet;
+  });
   vi.restoreAllMocks();
   return { token: access_token, ...mockOutboundFetch(handlers) };
 }
