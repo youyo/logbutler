@@ -83,4 +83,4 @@ test/unit/  test/e2e/  test/helpers/(tool-call.ts: 実クライアント + モ�
 ## API の確認
 
 このリポジトリの OAuth / MCP の API 名は記憶でなく `node_modules` の `.d.ts` と docs で確認する:
-`node_modules/@cloudflare/workers-oauth-provider/docs/`、`node_modules/agents/docs/mcp-servers.md`。
+`node_modules/@cloudflare/workers-oauth-provider/docs/`、`node_modules/@modelcontextprotocol/server/dist/*.d.mts`(`/mcp` のハンドラ `createMcpHandler` と McpServer。ADR 0021)。`agents` は段 2 で外すまで依存に残るが、src からは使っていない。
