@@ -105,6 +105,12 @@ cto の決裁(2026-12-20)は、本番の変更を 3 段に分けた。
 - `agents` は package.json に残るが、使われていない。段 2 で外す。
 - SDK のハンドラは `subscriptions/listen`(変更イベントの購読)を持つ。これは移行前も同じで、agents は 2026-07-28 レーンを SDK にそのまま渡していた。Events の購読(段 3)は、この上に載せる。
 
+### 追記(2026-12-21): 上の「Events の購読(段 3)は、この上に載せる」は誤り
+
+- 独立レビュー(Carbon)の指摘で確認した。server 2.6.0 の `ext/events` の `events/stream` は、`subscriptions/listen`(`listenRouter`)の上には載らない別の機構である。`subscriptions/listen` は `dist/index.mjs:1243-1247` で `listenRouter.serve` が受ける。`events/stream` は `dist/ext/events/index.mjs:3364` が `#push.open` で扱い、`:3372` の `markStreamingMethod` で印を付け、`dist/index.mjs:1292-1297` の `isStreamingMethod` がストリーミングのメソッドとして扱う(keep-alive なし)。
+- `subscriptions/listen` は、ADR 0002 の 2026-12-21 の追記で、`tools.listChanged: false` を広告して即座に終わらせた。段 3 の設計では、`events/stream` の読み取り(apiHandler の `await response.text()`)の扱いを、`subscriptions/listen` と切り離して決める。
+- 本文は書き換えない(判断時点の記録として残す)。
+
 ## 適用範囲
 
 - `/mcp` の HTTP 入口(`src/mcp/api-handler.ts` → `src/mcp/http-handler.ts`)と、テストのヘルパー(`test/helpers/mcp.ts`)。
