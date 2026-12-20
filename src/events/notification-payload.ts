@@ -52,6 +52,8 @@ export interface NotificationLike {
   issue?: unknown;
   comment?: unknown;
   sender?: unknown;
+  /** Backlog の生の通知にはほかの項目(pullRequest・repository など)もある。payload には許可リストの項目だけを出す。 */
+  [key: string]: unknown;
 }
 
 const ISSUE_KEY = /^([A-Z][A-Z0-9_]*)-(\d+)$/;

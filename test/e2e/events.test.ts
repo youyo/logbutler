@@ -1,0 +1,596 @@
+/**
+ * MCP Events(段 3a。ADR 0022)を Worker 全体への HTTP(OAuthProvider → apiHandler → SDK)で確かめる。
+ * Backlog はモック。check の間隔と最大寿命は、サーバーを作るときのコードの引数で短くする(環境変数にしない。ADR 0008)。
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAuthorizationServer } from "../../src/auth/authorization-server";
+import { backlogStaleKey } from "../../src/auth/backlog-stale";
+import type { Env } from "../../src/env";
+import type { EventsRuntimeOptions } from "../../src/events/lifetime";
+import { jsonResponse, mockOutboundFetch, type RecordedCall } from "../helpers/mock-fetch";
+import {
+  BACKLOG_HOST,
+  eventsRequest,
+  type FlowTarget,
+  MCP_URL,
+  modernRequest,
+  ORIGIN,
+  readRpc,
+  runAuthorizationFlow,
+  setupMocks,
+  type TokenSet,
+} from "../helpers/oauth-flow";
+import {
+  isActive,
+  isEvent,
+  isEventsError,
+  isTerminated,
+  openSse,
+  type SseSession,
+} from "../helpers/sse";
+
+const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+const EVENTS_URL = `${MCP_URL}?events=true`;
+const API = `${BACKLOG_HOST}/api/v2`;
+
+const sessions: SseSession[] = [];
+afterEach(async () => {
+  // stream を閉じ切ってからモックを外す(残ったタイマーがモックの外れた fetch を呼ばないように)。
+  await Promise.all(sessions.splice(0).map((s) => s.cancel()));
+  vi.restoreAllMocks();
+});
+
+function makeTarget(runtime: EventsRuntimeOptions): FlowTarget {
+  const provider = createAuthorizationServer(env as unknown as Env, { events: runtime });
+  return {
+    origin: ORIGIN,
+    fetch: (url, init = {}) =>
+      provider.fetch(new Request(url, { redirect: "manual", ...init }), env as unknown as Env, ctx),
+  };
+}
+
+const FAST = makeTarget({ checkIntervalMs: 100, maxLifetimeMs: 3_000 });
+
+interface FakeActivity {
+  id: number;
+  type: number;
+  created?: string;
+  createdUser?: Record<string, unknown> | null;
+  content?: Record<string, unknown> | null;
+}
+
+/** Backlog のモック。activities / notifications は配列を書き換えると次の check に反映される。 */
+function fakeBacklog() {
+  const s = {
+    activities: [] as FakeActivity[],
+    notifications: [] as ({ id: number } & Record<string, unknown>)[],
+    /** 次の activities 取得で返す応答(先頭から 1 つずつ使う)。 */
+    activityOverrides: [] as (() => Response)[],
+    projectStatus: 200,
+  };
+  const listed = <T extends { id: number }>(items: T[], call: RecordedCall, desc = true): T[] => {
+    const q = new URL(call.url).searchParams;
+    const maxId = q.get("maxId") === null ? undefined : Number(q.get("maxId"));
+    const count = Number(q.get("count") ?? 20);
+    const sorted = desc ? [...items].sort((a, b) => b.id - a.id) : items;
+    return sorted.filter((i) => maxId === undefined || i.id <= maxId).slice(0, count);
+  };
+  const handlers = {
+    [`GET ${API}/users/myself`]: () => jsonResponse({ id: 42, userId: "alice", name: "Alice" }),
+    [`GET ${API}/projects/PROJ`]: () =>
+      s.projectStatus === 200
+        ? jsonResponse({ id: 10, projectKey: "PROJ", name: "SECRET PROJECT NAME" })
+        : jsonResponse({ errors: [{ message: "x", code: 6 }] }, s.projectStatus),
+    [`GET ${API}/projects/10/activities`]: (call: RecordedCall) => {
+      const override = s.activityOverrides.shift();
+      if (override) return override();
+      return jsonResponse(listed(s.activities, call));
+    },
+    [`GET ${API}/notifications`]: (call: RecordedCall) =>
+      jsonResponse(listed(s.notifications, call, false)),
+  };
+  return { s, handlers };
+}
+
+async function login(
+  target: FlowTarget = FAST,
+  mocks: Parameters<typeof setupMocks>[0] = {},
+): Promise<string> {
+  await setupMocks(mocks);
+  const flow = await runAuthorizationFlow(target);
+  expect(flow.tokenResponse.status).toBe(200);
+  const { access_token } = (await flow.tokenResponse.json()) as TokenSet;
+  vi.restoreAllMocks();
+  return access_token;
+}
+
+function stream(
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+  opts: { cursor?: string; target?: FlowTarget } = {},
+) {
+  return eventsRequest(
+    token,
+    "events/stream",
+    { name, arguments: args, ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }) },
+    { url: EVENTS_URL, fetch: (opts.target ?? FAST).fetch },
+  );
+}
+
+function sse(res: Response): SseSession {
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  const s = openSse(res);
+  sessions.push(s);
+  return s;
+}
+
+const ACTIVITY_ARGS = { scope: "project", project_keys: ["PROJ"] };
+const activitiesCalls = (calls: RecordedCall[]) =>
+  calls.filter((c) => c.url.startsWith(`${API}/projects/10/activities`));
+
+const issueUpdated = (id: number): FakeActivity => ({
+  id,
+  type: 2,
+  created: "2026-12-20T01:02:03Z",
+  createdUser: { id: 7, name: "SECRET USER NAME", mailAddress: "secret@example.com" },
+  content: {
+    key_id: 12,
+    summary: "SECRET SUMMARY",
+    description: "SECRET DESCRIPTION",
+    comment: { id: 1, content: "SECRET COMMENT" },
+  },
+});
+
+describe("E2E: Events の opt-in(events=true のときだけ)", () => {
+  it("クエリが無ければ capability を宣言せず、events/list は未対応(404 / -32601)", async () => {
+    const token = await login();
+    mockOutboundFetch(fakeBacklog().handlers);
+    const discover = await modernRequest(token, "server/discover", {}, { fetch: FAST.fetch });
+    expect(JSON.stringify(await readRpc(discover))).not.toContain("io.modelcontextprotocol/events");
+    const list = await eventsRequest(token, "events/list", {}, { fetch: FAST.fetch });
+    expect(list.status).toBe(404);
+    expect((await readRpc(list)).error?.code).toBe(-32601);
+  });
+
+  it.each(["events=yes", "event=true", "Events=true", "events=true&events=true"])(
+    "%s は 400 invalid_query",
+    async (query) => {
+      const token = await login();
+      const res = await modernRequest(
+        token,
+        "tools/list",
+        {},
+        {
+          url: `${MCP_URL}?${query}`,
+          fetch: FAST.fetch,
+        },
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_query" });
+    },
+  );
+
+  it("events=true なら capability を宣言し、events/list に 2 種類(push だけ・beta)が出る。ツールの一覧は変わらない", async () => {
+    const token = await login();
+    const { handlers } = fakeBacklog();
+    const { calls } = mockOutboundFetch(handlers);
+    const discover = await modernRequest(
+      token,
+      "server/discover",
+      {},
+      {
+        url: EVENTS_URL,
+        fetch: FAST.fetch,
+      },
+    );
+    expect(JSON.stringify(await readRpc(discover))).toContain("io.modelcontextprotocol/events");
+
+    const list = await eventsRequest(
+      token,
+      "events/list",
+      {},
+      { url: EVENTS_URL, fetch: FAST.fetch },
+    );
+    expect(list.status).toBe(200);
+    const result = (await readRpc(list)).result as unknown as {
+      events: { name: string; delivery: string[]; description: string; inputSchema: unknown }[];
+    };
+    expect(result.events.map((e) => e.name).sort()).toEqual([
+      "backlog.activity",
+      "backlog.notification",
+    ]);
+    for (const e of result.events) {
+      expect(e.delivery).toEqual(["push"]);
+      expect(e.description).toMatch(/beta/i);
+    }
+    const tools = await modernRequest(
+      token,
+      "tools/list",
+      {},
+      { url: EVENTS_URL, fetch: FAST.fetch },
+    );
+    expect((await readRpc(tools)).result?.tools?.length).toBe(89);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("events=true でも subscriptions/listen は待ち続けない", async () => {
+    const token = await login();
+    mockOutboundFetch(fakeBacklog().handlers);
+    const res = await modernRequest(
+      token,
+      "subscriptions/listen",
+      { notifications: { toolsListChanged: true } },
+      { url: EVENTS_URL, fetch: FAST.fetch },
+    );
+    const text = await Promise.race([
+      res.text(),
+      new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error("5 秒で返らない")), 5_000),
+      ),
+    ]);
+    expect(text).toContain('"resultType":"complete"');
+  });
+
+  it("events/stream に Mcp-Name が無ければ 400 / -32020(server 2.6.0)", async () => {
+    const token = await login();
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const res = await eventsRequest(
+      token,
+      "events/stream",
+      { name: "backlog.activity", arguments: ACTIVITY_ARGS },
+      { url: EVENTS_URL, fetch: FAST.fetch, headers: { "Mcp-Name": null } },
+    );
+    expect(res.status).toBe(400);
+    expect((await readRpc(res)).error?.code).toBe(-32020);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("E2E: backlog.activity の stream", () => {
+  it("初回は「今から」(0 件でも null でない cursor)。そのあと複数回の check で新着だけを最小の項目で届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    const { calls } = mockOutboundFetch(handlers);
+
+    const res = await stream(token, "backlog.activity", ACTIVITY_ARGS);
+    expect(res.status).toBe(200);
+    const sub = sse(res);
+    const [active] = await sub.until(isActive);
+    expect(typeof active.params.cursor).toBe("string");
+    expect(active.params.cursor.length).toBeGreaterThan(0);
+
+    s.activities.push(issueUpdated(101));
+    const got = await sub.until(isEvent);
+    const event = got[got.length - 1];
+    expect(event.params.eventId).toBe("example.backlog.com:activity:10:101");
+    expect(event.params.data).toEqual({
+      activity_id: 101,
+      type: 2,
+      type_name: "issue_updated",
+      category: "issue",
+      project_key: "PROJ",
+      created: "2026-12-20T01:02:03Z",
+      created_user_id: 7,
+      issue_key: "PROJ-12",
+      url: "https://example.backlog.com/view/PROJ-12",
+    });
+    expect(JSON.stringify(got)).not.toMatch(/SECRET|mailAddress/);
+
+    // さらに check が回る(位置は 101 まで進んでいるので、100 と 101 はもう届かない)
+    const before = activitiesCalls(calls).length;
+    await new Promise((r) => setTimeout(r, 450));
+    expect(activitiesCalls(calls).length).toBeGreaterThan(before + 1);
+    s.activities.push(issueUpdated(102));
+    const more = await sub.until(isEvent);
+    expect(more.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([102]);
+    // 書き込み・既読化などの API は呼ばない
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("cursor を付けて再接続すると、位置より後ろを最初に届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    mockOutboundFetch(handlers);
+    const first = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+
+    s.activities.push(issueUpdated(101), issueUpdated(102));
+    const second = sse(
+      await stream(token, "backlog.activity", ACTIVITY_ARGS, { cursor: active.params.cursor }),
+    );
+    const replay = await second.until((m) => isEvent(m) && m.params.data.activity_id === 102);
+    expect(replay.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([101, 102]);
+  });
+
+  it("arguments の違う cursor は invalidParams(-32602)で、Backlog を 1 回も呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    mockOutboundFetch(handlers);
+    const first = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+    vi.restoreAllMocks();
+
+    const { calls } = mockOutboundFetch(handlers);
+    s.activities.push(issueUpdated(1));
+    const res = await stream(
+      token,
+      "backlog.activity",
+      { ...ACTIVITY_ARGS, categories: ["wiki"] },
+      { cursor: active.params.cursor },
+    );
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect((await readRpc(res)).error?.code).toBe(-32602);
+    const broken = await stream(token, "backlog.activity", ACTIVITY_ARGS, { cursor: "!!broken" });
+    expect((await readRpc(broken)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ["scope=space", { scope: "space", project_keys: ["PROJ"] }],
+    ["project_keys が無い", { scope: "project" }],
+    ["空の categories", { scope: "project", project_keys: ["PROJ"], categories: [] }],
+    ["other は選べない", { scope: "project", project_keys: ["PROJ"], categories: ["other"] }],
+    [
+      "積が空",
+      { scope: "project", project_keys: ["PROJ"], categories: ["wiki"], activity_type_ids: [1] },
+    ],
+  ])("%s は invalidParams(argument_error 相当)で、Backlog を呼ばない", async (_label, args) => {
+    const token = await login();
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const res = await stream(token, "backlog.activity", args);
+    expect((await readRpc(res)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    [403, -32024],
+    [404, -32023],
+  ])("開始時の project の解決が %s なら、SSE を開く前にエラー(%s)を返す", async (status, code) => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.projectStatus = status;
+    mockOutboundFetch(handlers);
+    const res = await stream(token, "backlog.activity", ACTIVITY_ARGS);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect((await readRpc(res)).error?.code).toBe(code);
+  });
+
+  it("配信中の 403 は、購読全体を forbidden で終える(terminated)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    await sub.until(isActive);
+    s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 403));
+    const rest = await sub.rest();
+    const terminated = rest.find(isTerminated);
+    expect(terminated?.params.error.code).toBe(-32024);
+    expect(sub.closed).toBe(true);
+  });
+
+  it("ID が降順でなければ、配らずに閉じる(terminated)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    await sub.until(isActive);
+    s.activityOverrides.push(() =>
+      jsonResponse([issueUpdated(103), issueUpdated(105), issueUpdated(104)]),
+    );
+    const rest = await sub.rest();
+    expect(rest.filter(isEvent)).toHaveLength(0);
+    expect(rest.find(isTerminated)?.params.error.code).toBe(-32026);
+  });
+
+  it("429 では stream を終わらせず、待ちの間は Backlog を呼ばずに、そのあと続きを届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    await sub.until(isActive);
+    s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 429));
+    // 429 を返した直後から待ち(間隔 100ms の 2 倍)の間は、check が回っても Backlog を呼ばない
+    await vi.waitUntil(() => s.activityOverrides.length === 0, { timeout: 2_000, interval: 10 });
+    const after429 = activitiesCalls(calls).length;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(activitiesCalls(calls).length).toBe(after429);
+    s.activities.push(issueUpdated(101));
+    const got = await sub.until(isEvent);
+    expect(got.find(isEvent)?.params.data.activity_id).toBe(101);
+    expect(got.some(isTerminated)).toBe(false);
+  });
+
+  it("最大寿命で閉じる(terminated なしで切る。クライアントは cursor で再接続する)", async () => {
+    const short = makeTarget({ checkIntervalMs: 100, maxLifetimeMs: 700 });
+    const token = await login(short);
+    mockOutboundFetch(fakeBacklog().handlers);
+    const started = Date.now();
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS, { target: short }));
+    const all = await sub.rest(5_000);
+    const elapsed = Date.now() - started;
+    expect(sub.closed).toBe(true);
+    expect(all.some(isTerminated)).toBe(false);
+    expect(elapsed).toBeGreaterThanOrEqual(600);
+    expect(elapsed).toBeLessThan(3_000);
+  });
+
+  it("Backlog トークンの期限(ミリ秒)が最も早ければ、そこで閉じる。MCP トークンの期限(秒)で即座に閉じたりしない", async () => {
+    const long = makeTarget({ checkIntervalMs: 100, maxLifetimeMs: 60_000 });
+    const token = await login(long, {
+      backlogToken: () =>
+        jsonResponse({
+          access_token: "backlog-at-1",
+          refresh_token: "backlog-rt-1",
+          token_type: "Bearer",
+          expires_in: 3,
+        }),
+    });
+    mockOutboundFetch(fakeBacklog().handlers);
+    const started = Date.now();
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS, { target: long }));
+    await sub.rest(8_000);
+    const elapsed = Date.now() - started;
+    expect(sub.closed).toBe(true);
+    expect(elapsed).toBeGreaterThan(1_000);
+    expect(elapsed).toBeLessThan(6_000);
+  });
+});
+
+describe("E2E: Events の 401(開始時は HTTP 401 + WWW-Authenticate、stream の中は stale の印を書いてから閉じる)", () => {
+  const grantRef = (token: string) => {
+    const [userId, grantId] = token.split(":");
+    return { userId: userId as string, grantId: grantId as string };
+  };
+
+  it("stale の印があれば、SSE を開く前に HTTP 401 にし、Backlog を呼ばない", async () => {
+    const token = await login();
+    const { userId, grantId } = grantRef(token);
+    await env.OAUTH_KV.put(backlogStaleKey(userId, grantId), "1", { expirationTtl: 60 });
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const res = await stream(token, "backlog.activity", ACTIVITY_ARGS);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
+    expect(calls).toHaveLength(0);
+  });
+
+  it("Backlog トークンの保存期限が過ぎていれば、SSE を開く前に HTTP 401", async () => {
+    const token = await login(FAST, {
+      backlogToken: () =>
+        jsonResponse({
+          access_token: "backlog-at-1",
+          refresh_token: "backlog-rt-1",
+          token_type: "Bearer",
+          expires_in: 1,
+        }),
+    });
+    await new Promise((r) => setTimeout(r, 1_100));
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const res = await stream(token, "backlog.notification", {});
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toContain("resource_metadata=");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("開始時に Backlog が 401 を返したら、HTTP 401 にして stale の印を置く", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.projectStatus = 401;
+    mockOutboundFetch(handlers);
+    const res = await stream(token, "backlog.activity", ACTIVITY_ARGS);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
+    const { userId, grantId } = grantRef(token);
+    expect(await env.OAUTH_KV.get(backlogStaleKey(userId, grantId))).toBe("1");
+  });
+
+  it("stream の中で 401 が出たら、stale の印を書き終えてから閉じ、再接続は HTTP 401 になる", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    await sub.until(isActive);
+    s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 401));
+    const rest = await sub.rest();
+    expect(sub.closed).toBe(true);
+    expect(rest.some(isEvent)).toBe(false);
+    const { userId, grantId } = grantRef(token);
+    expect(await env.OAUTH_KV.get(backlogStaleKey(userId, grantId))).toBe("1");
+    const again = await stream(token, "backlog.activity", ACTIVITY_ARGS);
+    expect(again.status).toBe(401);
+  });
+});
+
+describe("E2E: backlog.notification の stream", () => {
+  const notification = (id: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    alreadyRead: false,
+    reason: 2,
+    resourceAlreadyRead: false,
+    created: "2026-12-20T05:06:07Z",
+    project: { id: 10, projectKey: "PROJ", name: "SECRET PROJECT" },
+    issue: { id: 20, issueKey: "PROJ-12", summary: "SECRET", description: "SECRET DESCRIPTION" },
+    comment: { id: 30, content: "SECRET COMMENT" },
+    sender: { id: 5, name: "SECRET SENDER", mailAddress: "sender@example.com" },
+    ...extra,
+  });
+
+  it("新しく追加された通知だけを、並びを仮定せず、最小の項目で届ける。既読化の API は呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.notifications.push(notification(10));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    const [active] = await sub.until(isActive);
+    expect(typeof active.params.cursor).toBe("string");
+
+    // 既知の 10 が先頭に動き、その後ろに新着が並んでも取りこぼさない
+    s.notifications.splice(
+      0,
+      s.notifications.length,
+      notification(10),
+      notification(12),
+      notification(11),
+    );
+    const got = await sub.until((m) => isEvent(m) && m.params.data.notification_id === 12);
+    const events = got.filter(isEvent);
+    expect(events.map((m) => m.params.data.notification_id)).toEqual([11, 12]);
+    expect(events[0].params.data).toEqual({
+      notification_id: 11,
+      reason: 2,
+      reason_name: "issue_commented",
+      created: "2026-12-20T05:06:07Z",
+      project_key: "PROJ",
+      issue_key: "PROJ-12",
+      comment_id: 30,
+      sender_id: 5,
+      url: "https://example.backlog.com/view/PROJ-12#comment-30",
+    });
+    expect(events[0].params.eventId).toMatch(
+      /^example\.backlog\.com:notification:[0-9a-f]{32}:11$/,
+    );
+    expect(JSON.stringify(got)).not.toMatch(/SECRET|mailAddress/);
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+    expect(new Set(calls.map((c) => new URL(c.url).pathname))).toEqual(
+      new Set(["/api/v2/notifications"]),
+    );
+  });
+
+  it("引数は取らない(project_keys は invalidParams)", async () => {
+    const token = await login();
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const res = await stream(token, "backlog.notification", { project_keys: ["PROJ"] });
+    expect((await readRpc(res)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("取得の失敗(5xx)は位置を進めず error 通知を出し、次の間隔で再試行する", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    let fail = 0;
+    const flaky = {
+      ...handlers,
+      [`GET ${API}/notifications`]: (call: RecordedCall) =>
+        fail-- > 0
+          ? jsonResponse({ errors: [{ message: "x" }] }, 503)
+          : handlers[`GET ${API}/notifications`](call),
+    };
+    mockOutboundFetch(flaky);
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    fail = 1;
+    s.notifications.push(notification(1));
+    const got = await sub.until(isEvent);
+    const error = got.find(isEventsError);
+    expect(error).toBeDefined();
+    expect(JSON.stringify(error)).not.toMatch(/HTTP 503|Backlog API error/);
+    expect(got.filter(isEvent).map((m) => m.params.data.notification_id)).toEqual([1]);
+  });
+});

@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import type { EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { SERVER_NAME, SERVER_VERSION } from "../server-info";
 import { type RegisterDeps, registerTools, type ToolConfig, type ToolDefinition } from "./registry";
 import { ALL_TOOLS } from "./tools";
@@ -8,6 +9,8 @@ export interface McpServerDeps extends RegisterDeps {
   toolConfig?: ToolConfig;
   /** テスト用。省略時は ALL_TOOLS。 */
   tools?: readonly ToolDefinition[];
+  /** MCP Events(ADR 0022 段 3a)。`/mcp?events=true` のときだけ api-handler が要求ごとに作って渡す。 */
+  events?: EventsExtension;
 }
 
 /**
@@ -20,7 +23,10 @@ export interface McpServerDeps extends RegisterDeps {
 export function createMcpServer(deps: McpServerDeps): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: { listChanged: false } } },
+    {
+      capabilities: { tools: { listChanged: false } },
+      ...(deps.events ? { extensions: [deps.events] } : {}),
+    },
   );
   registerTools(
     server,
