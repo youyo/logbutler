@@ -344,6 +344,26 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 期待結果: 警告が出ない。残るなら、残るツール名の文字数から閾値を推定し、ADR 0020 を見直す(cto の再審議)。
 - 結果: 全ツール名 40 文字以内 はい ／ Portal の警告 消えた ／ 判定 OK ／ メモ: 2026-12-12、下流へのデプロイ後に Portal の画面で利用者が確認した。
 
+## I. スキルの配信(ADR 0023)
+
+前提: 下流へデプロイし、`/mcp?skills=true` で直接つないだときに `skills/list` が 4 本を返すこと。書き込み(issue-create)を試すときは検証用プロジェクトでだけ行う。Portal がクエリを保持するか(P3)を先に確かめる。
+
+### V28 Portal 経由でスキルがどう見えるか
+
+- 出典: [ADR 0023](adr/0023-skills-over-mcp.md)(未検証の前提 2)
+- 目的: Portal が Skills extension を中継し、URI にサーバー ID が前置きされて見えること。Claude Code で使えること。
+- 手順: (1) Portal に `https://<domain>/mcp?skills=true` を登録する(P3 と同じ手順)。(2) Claude Code(v2.1.347 以降)から claude.ai のコネクタ経由で Portal につなぎ、`/mcp` で Logbutler を選んで「View skills」に 4 本が出るかを見る。(3) 各スキルの URI(`skill://<サーバー ID>/guide/SKILL.md` の形か)を記録する。(4) `/<サーバー名>:guide` などで 1 本を呼び、本文が読めることを確かめる。(5) Workers Logs に `skills_warning` が出ていないかを見る(出ていれば `skill` の値だけを記録する)。
+- 期待結果: 4 本が見え、URI にサーバー ID が前置きされている。本文が読める。
+- 結果: 見えた本数 [ ] ／ URI の形 [ ] ／ 呼び出し [ OK / NG ] ／ `skills_warning` [ ] ／ メモ:
+
+### V29 toolsets / read_only を付けた接続での出し分けが、Portal 経由でも同じに見えるか
+
+- 出典: [ADR 0023](adr/0023-skills-over-mcp.md)(未検証の前提 3)
+- 目的: 出し分けは接続 URL で決まる。Portal がスキルを接続ごとに取り直すか、キャッシュ(`ttlMs` 1 時間、`cacheScope: private`)を守るかを確かめる。
+- 手順: Portal に `https://<domain>/mcp?skills=true&read_only=true` を別のサーバーとして登録し、V28 と同じ手順でスキルを見る。`toolsets=issue` でも行う。
+- 期待結果: `read_only=true` では guide・my-work・issue-investigate の 3 本(issue-create が無い)。`toolsets=issue` では guide・issue-investigate の 2 本で、guide の末尾に「この接続で使えないツール」の節がある。
+- 結果: `read_only=true` [ ] ／ `toolsets=issue` [ ] ／ メモ:
+
 ---
 
 ## 名前の長さ上限(実測)
@@ -389,4 +409,6 @@ Logbutler 本体(src)は長さを検証せず、Backlog の応答(`api_error` �
 | V25 | claude.ai のチャットで、固定 URL とコピー用の本文から feedback の issue を作成できる(仕様の U4) | ADR 0019 |
 | V26 | 山かっこのプレースホルダの GitHub での描画(仕様の U5) | ADR 0019 |
 | V27 | Portal の「ツール名が 40 文字を超える」警告が消えること | ADR 0020 |
+| V28 | Portal 経由でのスキルの見え方(`skill://<サーバー ID>/...`、Claude Code の `/mcp`) | ADR 0023 |
+| V29 | toolsets / read_only を付けた接続でのスキルの出し分けが Portal 経由でも同じか | ADR 0023 |
 | P1〜P5 | Portal を使う場合の (a)〜(e) | ADR 0002 / 0008 / 0009 |
