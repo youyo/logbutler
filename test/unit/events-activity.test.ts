@@ -6,7 +6,11 @@ import {
   normalizeActivityArgs,
   OFFICIAL_ACTIVITY_TYPE_IDS,
 } from "../../src/events/activity-filter";
-import { activityPayloadSchema, toActivityEvent } from "../../src/events/activity-payload";
+import {
+  activityPayloadSchema,
+  activityProject,
+  toActivityEvent,
+} from "../../src/events/activity-payload";
 
 const HOST = "example.backlog.com";
 
@@ -144,10 +148,85 @@ describe("normalizeActivityArgs(arguments の検証と正規化)", () => {
     );
   });
 
-  it("scope=space は argument_error(段 3b の別 PR で入れる)", () => {
-    expect(() => normalizeActivityArgs({ scope: "space", project_keys: ["P"] } as never)).toThrow(
-      EventArgumentError,
+  it("scope=space は project_keys を取らない。絞り込みは project と同じ(段 3b)", () => {
+    expect(normalizeActivityArgs({ scope: "space" })).toEqual({
+      scope: "space",
+      project_keys: null,
+      categories: null,
+      activity_type_ids: null,
+      type_ids: null,
+    });
+    expect(normalizeActivityArgs({ scope: "space", categories: ["wiki"] }).type_ids).toEqual([
+      5, 6, 7,
+    ]);
+  });
+
+  it.each([
+    ["space に project_keys", { scope: "space", project_keys: ["P"] }],
+    ["space に空の project_keys", { scope: "space", project_keys: [] }],
+    ["project に project_keys が無い", { scope: "project" }],
+    ["未知の scope", { scope: "all" }],
+  ])("%s は argument_error", (_label, args) => {
+    expect(() => normalizeActivityArgs(args as never)).toThrow(EventArgumentError);
+  });
+});
+
+describe("scope=space のアクティビティ(プロジェクトは各アクティビティの project から取る)", () => {
+  it("activityProject: project の id と projectKey を検証して取り出す。無い・不正なら undefined", () => {
+    expect(
+      activityProject({ id: 1, type: 2, project: { id: 10, projectKey: "PROJ", name: "SECRET" } }),
+    ).toEqual({
+      id: 10,
+      key: "PROJ",
+    });
+    expect(activityProject({ id: 1, type: 25 })).toBeUndefined();
+    expect(activityProject({ id: 1, type: 2, project: null })).toBeUndefined();
+    expect(
+      activityProject({ id: 1, type: 2, project: { id: 10, projectKey: "bad/key" } }),
+    ).toBeUndefined();
+    expect(
+      activityProject({ id: 1, type: 2, project: { id: -1, projectKey: "PROJ" } }),
+    ).toBeUndefined();
+  });
+
+  it("プロジェクトのあるものは eventId が <space>:activity:<project id>:<id>(scope=project と同じ)", () => {
+    const ev = toActivityEvent(
+      { id: 500, type: 2, content: { key_id: 3 } },
+      { id: 10, key: "PROJ" },
+      HOST,
     );
+    expect(ev.eventId).toBe(`${HOST}:activity:10:500`);
+  });
+
+  it("プロジェクトを持たないもの(type 25 のプロジェクトグループなど)は eventId が <space>:activity:space:<id>、project_key と url を省く", () => {
+    const ev = toActivityEvent(
+      {
+        id: 501,
+        type: 25,
+        created: "2026-12-20T01:02:03Z",
+        createdUser: { id: 7 },
+        content: { name: "SECRET GROUP" },
+      },
+      undefined,
+      HOST,
+    );
+    expect(ev.eventId).toBe(`${HOST}:activity:space:501`);
+    expect(ev.data).toEqual({
+      activity_id: 501,
+      type: 25,
+      type_name: ev.data.type_name,
+      category: "project_member",
+      created: "2026-12-20T01:02:03Z",
+      created_user_id: 7,
+    });
+    expect(activityPayloadSchema.safeParse(ev.data).success).toBe(true);
+    expect(JSON.stringify(ev)).not.toContain("SECRET");
+  });
+
+  it("プロジェクトが無いと、課題のアクティビティでも issue_key を組み立てない", () => {
+    const ev = toActivityEvent({ id: 502, type: 2, content: { key_id: 3 } }, undefined, HOST);
+    expect(ev.data.issue_key).toBeUndefined();
+    expect(ev.data.url).toBeUndefined();
   });
 });
 

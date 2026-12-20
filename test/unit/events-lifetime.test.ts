@@ -10,6 +10,7 @@ import {
   notificationCallBudget,
   rateLimitBackoffMs,
   StreamDeadlineError,
+  spaceActivityCallBreakdown,
   streamDeadline,
   withDeadline,
 } from "../../src/events/lifetime";
@@ -94,6 +95,15 @@ describe("1 本の stream の最悪の呼び出し回数(ADR 0006。SDK 2.6.0 �
       total: 90,
     });
     expect(notificationCallBudget(DEFAULT_EVENTS_RUNTIME)).toBe(90);
+  });
+
+  it("space の activity の内訳: 解決は無い。開始時の check(「今から」なら 1、cursor があれば 3)、通常の check", () => {
+    expect(spaceActivityCallBreakdown(DEFAULT_EVENTS_RUNTIME)).toEqual({
+      resolve: 0,
+      initial: 3,
+      regular: 29 * 3,
+      total: 90,
+    });
   });
 
   it("最悪でも Workers Paid の subrequest の上限(1,000)に収まる", () => {

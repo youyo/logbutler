@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import { activityTypeName } from "../analysis/activity-types";
-import { ACTIVITY_CATEGORIES, activityCategory } from "./activity-filter";
+import { ACTIVITY_CATEGORIES, activityCategory, PROJECT_KEY_PATTERN } from "./activity-filter";
 
 /** payload のスキーマ。合わないイベントは SDK が黙って捨てるので、マッパーの出力は必ずこれに合わせる(unit で固定)。 */
 export const activityPayloadSchema = z.object({
@@ -19,7 +19,12 @@ export const activityPayloadSchema = z.object({
   type: z.number().int().describe("Backlog の activity type"),
   type_name: z.string().describe("type の名前(例: issue_updated。未知は unknown_<番号>)"),
   category: z.enum([...ACTIVITY_CATEGORIES, "other"]).describe("type のカテゴリ"),
-  project_key: z.string().describe("プロジェクトキー"),
+  project_key: z
+    .string()
+    .optional()
+    .describe(
+      "プロジェクトキー(プロジェクトを持たないアクティビティでは省く。scope=space のプロジェクトグループなど)",
+    ),
   created: z.string().optional().describe("発生日時(Backlog の値)"),
   created_user_id: z.number().int().optional().describe("操作した利用者の ID(名前は含めない)"),
   issue_key: z.string().optional().describe("課題キー(課題の活動のとき)"),
@@ -36,6 +41,8 @@ export interface ActivityLike {
   created?: string | null;
   createdUser?: { id?: unknown } | null;
   content?: unknown;
+  /** scope=space の応答で、アクティビティが属するプロジェクト(id・projectKey を検証してから使う)。 */
+  project?: unknown;
 }
 
 export interface ResolvedProject {
@@ -63,15 +70,30 @@ export function isoCreated(created: unknown): string | undefined {
     : undefined;
 }
 
+/** scope=space のアクティビティから、属するプロジェクト(id と key)を検証して取り出す。無い・不正なら undefined。 */
+export function activityProject(activity: ActivityLike): ResolvedProject | undefined {
+  const project = record(activity.project);
+  const id = positiveInt(project?.id);
+  const key = project?.projectKey;
+  if (id === undefined || typeof key !== "string" || !PROJECT_KEY_PATTERN.test(key)) {
+    return undefined;
+  }
+  return { id, key };
+}
+
+/**
+ * eventId: プロジェクトのあるものは `<space>:activity:<project id>:<activity id>`、
+ * 無いもの(scope=space のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。
+ * プロジェクトが無いときは project_key・課題キー・URL を組み立てない。
+ */
 export function toActivityEvent(
   activity: ActivityLike,
-  project: ResolvedProject,
+  project: ResolvedProject | undefined,
   spaceHost: string,
 ): { eventId: string; timestamp?: string; data: ActivityPayload } {
   const category = activityCategory(activity.type);
   const content = record(activity.content);
   const base = `https://${spaceHost}`;
-  const projectUrl = `${base}/projects/${project.key}`;
   const created = isoCreated(activity.created);
   const createdUserId = positiveInt(record(activity.createdUser)?.id);
 
@@ -80,12 +102,16 @@ export function toActivityEvent(
     type: activity.type,
     type_name: activityTypeName(activity.type),
     category,
-    project_key: project.key,
+    ...(project === undefined ? {} : { project_key: project.key }),
     ...(created === undefined ? {} : { created }),
     ...(createdUserId === undefined ? {} : { created_user_id: createdUserId }),
   };
+  const timestamp = created === undefined ? {} : { timestamp: new Date(created).toISOString() };
+  if (project === undefined) {
+    return { eventId: `${spaceHost}:activity:space:${activity.id}`, ...timestamp, data };
+  }
 
-  let url = projectUrl;
+  let url = `${base}/projects/${project.key}`;
   if (category === "issue") {
     const keyId = positiveInt(content?.key_id);
     if (keyId !== undefined) {
