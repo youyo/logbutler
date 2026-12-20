@@ -133,12 +133,12 @@ Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontex
 - integrity(pnpm-lock.yaml と npm registry で一致):
   - server 2.6.0: `sha512-pNAHpwuJ7EhB70XxG3EQOiRSe7/LMA70OaHzK38xnoUaSl/tVxTlqE2OR3fHDcwJsPyS6wNqLMlT4pvWiG7iFg==`
   - core 2.6.0: `sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==`
-- lockfile の差分(origin/main との比較): 追加は server 2.6.0・core 2.6.0・`@opentelemetry/api` 1.9.1。削除は server 2.3.1・core 2.3.1 と、`agents`・`@modelcontextprotocol/client`・`@modelcontextprotocol/sdk` とその推移的依存(計 152)。ほかのパッケージの版は動いていない。`vitest` と `@cloudflare/vitest-plugin` の解決キーに `(@opentelemetry/api@1.9.1)` が付いた(optional peer の解決で、版は同じ)。
+- lockfile の差分(origin/main との比較): 追加は server 2.6.0・core 2.6.0・`@opentelemetry/api` 1.9.1。削除は server 2.3.1・core 2.3.1 と、`agents`・`@modelcontextprotocol/client`・`@modelcontextprotocol/sdk` とその推移的依存(計 152)。ほかのパッケージの版は動いていない。`vitest` と `@cloudflare/vitest-plugin` の解決キーに `(@opentelemetry/api@1.9.1)` が付いた(vitest の `peerDependenciesMeta` で optional の peer。版は同じ)。
 - バンドル(`mise run deploy:check`): 2006.92 KiB / gzip 392.24 KiB → 2082.05 KiB / gzip 406.45 KiB。`@opentelemetry/api` がトレースを切っていても入る(SDK の issue #3388)。Workers の上限から遠い。
 - `test/snapshots/tools_list.json` は変わらない。
 
 ### 文書化された挙動の変更と、変えたテスト
-出典は server の CHANGELOG(2.4.0 / 2.5.0 / 2.6.0)。
+出典は server の CHANGELOG(2.4.0 / 2.5.0 / 2.6.0)。core の CHANGELOG(同じ範囲)の項目は server の項目の部分集合(#3209・#2782・#3360・#2492・#3254・#3047)で、ほかの挙動の変更はない。
 
 | 変更 | 出典 | テスト |
 |---|---|---|
@@ -152,5 +152,8 @@ Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontex
 - Ajv の fast-uri の更新(2.4.0 / 2.5.0): ツールの JSON Schema は変わらず、`tools_list.json` のスナップショットも不変
 - `createMcpHandler` は 2.6.0 でも Origin / Host の検証と CORS を持たない(ADR 0021 の再審議条件には当たらない)
 
+### 再審議の条件との関係
+- 本文の再審議の条件「段 2 で既存の E2E が通らない」に、文言の上では当たる(405 の 3 件が `Allow: POST` で落ちた)。CHANGELOG で文書化された変更なので、司令塔の指示で期待値を意図して変えた(上の表)。それ以外の既存テストは変えずに通った。
+
 ### 本 PR に入れない既知の不具合
-- 2026-07-28 の `subscriptions/listen` に SDK が終わらない SSE を返し、apiHandler が POST の応答を読み切ろうとして待ち続ける。McpServer が `tools.listChanged: true` を広告しているため。server 2.3.1 でも再現する(段 1 からの既存の不具合)ので、cto の決裁どおり段 2 には入れず、別の PR(`fix/mcp-subscriptions-listen`)で listChanged を広告しない形で直す。
+- 2026-07-28 の `subscriptions/listen` に SDK が終わらない SSE を返し、apiHandler が POST の応答を読み切ろうとして待ち続ける。McpServer が `tools.listChanged: true` を広告しているため。server 2.3.1 でも再現する(段 1 からの既存の不具合)ので、cto の決裁どおり段 2 には入れず、別の PR(`fix/mcp-subscriptions-listen`、#15)で listChanged を広告しない形で直す。
