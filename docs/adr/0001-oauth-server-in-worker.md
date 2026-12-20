@@ -37,6 +37,8 @@ logvalet v0.40 の `remote-mcp-request-contract.md` の方式。Worker は OAuth
 
 認証状態は KV(grant・トークン)で足り、MCP 自体もステートレス(`createMcpHandler`)で済む。DO は使わない。
 
+MCP Events(push 配信)でも DO を使わない。購読の状態を持たず、stream の要求の中で Backlog を取りに行く([ADR 0022](0022-events-backlog-activity.md))。
+
 ## 未検証の前提(実デプロイしていないため、実 API で確認が必要)
 
 確認手順と結果の記入欄は [docs/manual-verification.md](../manual-verification.md)(項目 V01 〜 V04)。1・3・5 は 2026-10-29 の検証用 Worker の観測で確認済み(各項目の「確認済み」。設計変更は [ADR 0014](0014-backlog-refresh-only-after-expiry.md))。

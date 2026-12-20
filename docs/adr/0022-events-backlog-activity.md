@@ -1,0 +1,117 @@
+# ADR 0022: Backlog のアクティビティを MCP Events で push する(beta のまま本番に入れる)
+
+- 状態: 採用(2026-12-20。利用者の決定と承認、cto の決裁 第 1〜3 報が済んでいる。実装は段 3 で、未着手。実装の PR で、実装の詳細と結果をこの ADR に追記する)
+- 関連: ADR 0001(DO を使わない)、ADR 0006(呼び出し回数の上限)、ADR 0008(URL クエリでの制御・MCP 2026-07-28)、ADR 0010(起動時の設定チェック)、ADR 0011(upstream / 下流)、ADR 0021(ハンドラ移行。段 1 で作る)、`plans/events-rollout.md`(下流の本番への有効化の手順)
+
+## 背景
+
+Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontextprotocol/events`)による push 配信に対応した(2026-12-18、beta)。利用者は、Backlog のアクティビティ(課題・Wiki・ファイル・Git・PR・ドキュメントなどの更新)を、ポーリングなしで受け取りたいと考えている。
+
+- Portal が対応するのは `events/list` と `events/stream` だけ。cursor の無いイベント種別は拒否する。upstream には MCP 2026-07-28 の Streamable HTTP が必須
+- Events を含む SDK は `@modelcontextprotocol/server` 2.6.0(2026-12-17 公開、experimental)。`agents` は Events に対応していない
+- Backlog の Webhook は、作成にプロジェクト管理者の権限が要る。署名が無く、1 本が全員分の内容を送る
+
+## 利用者の決定(2026-12-20、leader 経由)
+
+- **beta のまま本番に入れる**。cto の当初の決裁(本番は待ち、staging で 3 段の実証)とは異なる
+- 実 Backlog・実 Portal での検証は、**下流の本番**で行う(upstream 用の個人の Backlog アカウントは閉鎖済み)
+- Workers は Paid(workers_paid は 2026-09 から有効)
+- 本番のデプロイは利用者が行う。PR のマージまでは開発側に任せる
+- 下の「受け入れた危険」を承認した(2026-12-20): 既定は無効のまま main に入ること、最悪の停止時間、URL の opt-in はアクセス制御ではないこと、配ったデータは取り消せないこと
+
+## 決定(cto 決裁 第 1〜3 報。上書きされた点は最新の決裁に従う)
+
+### 方式
+- `events/stream` の中で、Worker が**利用者本人の Backlog トークン**でアクティビティを 30 秒間隔で取得し、cursor 付きで流す(poll-driven push)
+- Durable Objects・Queues・cron・Webhook の受信・KV の追加の書き込みは使わない。購読の状態は持たない(ADR 0001 を維持する)
+- ext/events の check 型を使い、要求ごとに EventsExtension を作る(grant の props を closure で持たせる)
+
+### イベントの形
+- 1 種類 `backlog.activity`。description に beta と書く
+- arguments
+  - `project_keys`: **初期リリースでは必須**、最大 5。space モード(スペース全体)は、認可マトリクスで問題が無いと分かってから別の変更で足す
+  - `categories`: 9 種(issue / wiki / file / git / pull_request / project_member / milestone / document / status)。`other` は payload のラベルだけで、選べない
+  - `activity_type_ids`
+  - 絞り込みは AND。空配列と、積が空になる指定は `argument_error`
+- payload は最小限(activity_id・type・type_name・category・project_key・created・created_user_id・参照・Backlog の URL)
+  - 課題の件名・コメント・利用者名は含めない
+  - 生の content は出さない
+  - URL は信頼できるホストと検証済みの ID から組み立てる
+  - opt-in の項目を足すなら、環境変数ではなく arguments にする
+
+### cursor
+- 署名しない。版・イベント名・正規化した arguments・取得元(プロジェクト ID)ごとの位置を持つ。不一致や壊れた値は拒否し、黙って「今から」に戻さない
+- 初回(null)は「今から」。イベントが 0 件でも、null でない cursor を返す
+- **取得は desc**(新しい順に取り、位置の ID 以下に届いたら止める)。ページ上限つきで、超えたら `truncated`
+- eventId は `<space>:<project id>:<activity id>`
+- 実行時に検査する。ID が降順でない・位置より後ろへ戻るなどの違反があれば、配らずに stream を閉じる
+
+### 権限
+- Backlog の判定に委ねる(本人のトークンで取れたものだけを配る)。共有トークンや、利用者をまたぐキャッシュは作らない
+- Portal は `on_behalf = true` で繋ぐことを前提にする。false にすると、共有の資格で見えるイベントが全員に配られる
+- 開く前に project key を ID に解決する。そこで 403/404 なら、SSE を開く前に返す。配信中の 403/404 は、購読全体を forbidden で終える
+- 開く前に stale 印と `backlogExpiresAt` を見る。該当すれば HTTP 401 + `WWW-Authenticate` を返す。stream の中で Backlog が 401 を返したら、stale 印を書き終えてから閉じる
+
+### 寿命・予算・ログ
+- stream の締め切りは、MCP トークンの期限・Backlog トークンの期限・固定の上限時間のうち、最も早い時刻
+- `checkIntervalMs` は 30000 を明示する
+- 1 本の stream の最悪の呼び出し回数を式で出し、テストで固定する(ADR 0006)。上限に達したら閉じる。連続エラーにも上限を置く
+- Backlog の 429 では stream を終わらせず、間隔を延ばす
+- 診断ログ: stream の開始・終了理由・check の回数・Backlog の状態コード・位置が進んだか。値・本文・トークン・cursor の中身は出さない
+
+### 有効化と停止
+- `/mcp` の URL クエリ `events=true` による opt-in(既定は無効。不正値と綴り違いは 400。ADR 0008)。クエリが無ければ capability を宣言せず、`events/*` は未対応として返す
+- クエリが無いときは、既存の E2E と `tools_list.json` がテスト無変更で通ること
+- 応答を読み切らずにストリームで返すのは、Events が有効で、かつ `events/stream` のときだけ
+- 止め方の主は「ロールバック + stream の上限時間」。サーバー側の即時停止(KV のフラグ)は入れない。Portal の URL からクエリを外すのは補助の手段
+- Portal がクエリ付き URL を保持するか(manual-verification の P3)を、段 3 の着手前のゲートにする
+
+### 進め方
+- 段 1: `/mcp` を server 2.3.1 の `createMcpHandler` へ移す(ADR 0021)
+- 段 2: server 2.6.x へ更新し、`agents` を外す。2.6.0 の公開日から 2 週間後に固定する(2 週間ルールの例外は作らない)
+- 段 3: Events
+- 段ごとに別の PR にし、下流へのデプロイも分ける
+
+## 理由
+
+- poll-driven push は、状態を持たずに成り立ち、権限は常に grant のトークンから来る
+- B(Webhook + 共有状態)は、管理者権限・送信元を検証できない受け口・利用者ごとの仕分け・ADR 0001 の変更が要る
+- `project_keys` を必須にするのは、非参加プロジェクトの内容が混ざりうる経路が space API で、事前に実測できないため
+- 2 週間ルールの例外(公開直後の版の固定)はセキュリティ上の例外で、「beta のまま本番」の承認とは別物
+- KV の即時停止を入れないのは、配ったデータは止めても取り消せないため。得られるのは停止時間の短縮だけで、check ごとの KV 読み取りと実行時のフラグが増える
+
+## 受け入れた危険(利用者の決定による)
+
+- 未検証の前提のまま main に入る(既定は無効)
+- 最悪の停止時間 = ロールバックが新しい要求に反映されるまでの時間 + 残っている stream の最大寿命(固定の上限時間)。ロールバックが既存の長い接続を切るかは未確認なので、切れない前提で見積もる
+- URL の opt-in は、段階的な公開のアクセス制御ではない。`events=true` を知っている利用者は自分で有効にできる。「運用者だけの期間」は協力して守る運用であって、保証ではない
+- 配ったデータは、停止しても権限を失っても取り消せない。payload の最小化で範囲を抑える
+
+## 未検証の前提(下流の本番で確かめる)
+
+1. Portal がクエリ付き URL を保持する(P3)。Events の購読・再接続・Portal の設定更新のあとも保持される
+2. activities API(project)が、非参加プロジェクト・閲覧制限つき課題・ゲストに見えないものを返さない(認可マトリクス)
+3. desc + maxId で位置から再開できる。ID がプロジェクト内で単調に増える
+4. workerd 上で、check 型の長い SSE が締め切りまで動く。Portal が SSE を通し、cursor で再接続し、HTTP 401 でトークンを更新する
+5. Gateway の DLP が Events の経路を検査し、`dlp_blocked` のあとに再試行のループにならない
+6. type 2 以外の content から、最小の項目(issue_key など)を安全に取り出せる
+
+## 再審議の条件
+
+- P3 でクエリが落ちる(代替を作らずに再上申する)
+- 認可マトリクスで、project API が見えないものを返す(既存ツールの問題としても上申する)
+- desc でも位置から再開できない、または実行時の検査が本番で頻発する
+- 2.6.x で Events の API が変わる、または段 2 で既存の E2E が通らない
+- 利用者が、2 週間ルールの例外か即時停止を求める
+- 同じ利用者の複数の stream で、Backlog のレート制限に当たる
+
+## 独立レビュー(rovo_consult、openai/gpt-6.1-sol。決裁とは別の意見)
+
+- 第 1 報: 本番は待ち、限定した実証を推奨。応答の読み切り・予算・トークンのスナップショット・cursor の設計を指摘
+- 第 2 報: 1 種類 + arguments と、プロジェクトごとの取得には賛成。「既存ツールと同じ露出」は取得の認可に限ると指摘。取得元ごとの位置と、payload の既定の縮小を推奨
+- 第 3 報:
+  - URL の opt-in は、運用者だけの期間を保証しない
+  - ロールバックのあと、main への次の push で再デプロイされるのを防ぐ手順が要る
+  - 停止時間の上限を具体的な値で決める
+  - 実際の Events 経路で、Portal・DLP・認可・寿命を確かめることを全員への有効化の必須ゲートにする
+  - これらは本 ADR の「受け入れた危険」と、runbook の有効化の手順に入れた
