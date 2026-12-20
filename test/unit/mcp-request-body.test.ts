@@ -1,6 +1,6 @@
-import { createMcpHandler } from "agents/mcp/server";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { createMcpHandler } from "../../src/mcp/http-handler";
 import { defineTool } from "../../src/mcp/registry";
 import { callMcpHandler, MAX_MCP_REQUEST_BODY_BYTES } from "../../src/mcp/request-body";
 import { createMcpServer } from "../../src/mcp/server";

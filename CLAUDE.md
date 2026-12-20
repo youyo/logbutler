@@ -47,6 +47,8 @@ src/auth/token-exchange.ts    tokenExchangeCallback: MCP トークン更新時�
 src/auth/backlog-stale.ts     Backlog の 401 を受けた grant に印を置き、次の MCP トークン更新で(期限に関係なく)Backlog も更新させる
 src/auth/consent-page.ts      同意画面(クライアント由来の文字列は必ずエスケープ)
 src/mcp/api-handler.ts        /mcp の下流。Backlog 401 を HTTP 401 に変換
+src/mcp/http-handler.ts       /mcp の HTTP 入口(ADR 0021)。@modelcontextprotocol/server の createMcpHandler を、agents と同じ route・Host・Origin の検証と固定の CORS で包む
+src/mcp/request-body.ts       MCP の POST 本文を自前で読む(上限 8 MiB、超えたら 413)。parsedBody で SDK に渡す
 src/mcp/server.ts             McpServer のファクトリ(リクエストごとに生成)
 src/mcp/response-limit.ts    応答サイズの上限(推定トークン数。ADR 0007)
 src/mcp/args.ts              ツール共通の引数処理(zod ビルダー・ID 解決・日付・CSV・パスのエスケープ)
@@ -81,4 +83,4 @@ test/unit/  test/e2e/  test/helpers/(tool-call.ts: 実クライアント + モ�
 ## API の確認
 
 このリポジトリの OAuth / MCP の API 名は記憶でなく `node_modules` の `.d.ts` と docs で確認する:
-`node_modules/@cloudflare/workers-oauth-provider/docs/`、`node_modules/agents/docs/mcp-servers.md`。
+`node_modules/@cloudflare/workers-oauth-provider/docs/`、`node_modules/@modelcontextprotocol/server/dist/*.d.mts`(`/mcp` のハンドラ `createMcpHandler` と McpServer。ADR 0021)。`agents` は段 2 で外すまで依存に残るが、src からは使っていない。
