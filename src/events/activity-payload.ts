@@ -82,6 +82,42 @@ export function activityProject(activity: ActivityLike): ResolvedProject | undef
 }
 
 /**
+ * プロジェクトを持たない正当な種類(プロジェクトグループの追加・削除)。scope=space で project が無くても
+ * `<space>:activity:space:<id>` で配る。これ以外の種類で project が欠けている・壊れているものは配らない。
+ * 実データで project が付かないかは未検証(manual-verification V28)。付いていて正しければプロジェクトの eventId にする。
+ */
+export const PROJECTLESS_ACTIVITY_TYPES: ReadonlySet<number> = new Set([25, 26]);
+
+/**
+ * scope=space の取得結果を配る形にする。種類の絞り込み(allowed が null なら全種類)のあと、
+ * project を検証できたものはプロジェクトの eventId(scope=project と同じ)、表にある種類で project が無いものは
+ * space の eventId、それ以外は配らずに invalidProject に数える(呼び出し側が truncated を付けて件数だけを記録する)。
+ */
+export function spaceActivityEvents(
+  items: readonly ActivityLike[],
+  allowed: ReadonlySet<number> | null,
+  spaceHost: string,
+): { events: ReturnType<typeof toActivityEvent>[]; invalidProject: number } {
+  const events: ReturnType<typeof toActivityEvent>[] = [];
+  let invalidProject = 0;
+  for (const activity of items) {
+    if (allowed !== null && !allowed.has(activity.type)) continue;
+    const project = activityProject(activity);
+    if (project !== undefined) {
+      events.push(toActivityEvent(activity, project, spaceHost));
+    } else if (
+      PROJECTLESS_ACTIVITY_TYPES.has(activity.type) &&
+      (activity.project === undefined || activity.project === null)
+    ) {
+      events.push(toActivityEvent(activity, undefined, spaceHost));
+    } else {
+      invalidProject += 1;
+    }
+  }
+  return { events, invalidProject };
+}
+
+/**
  * eventId: プロジェクトのあるものは `<space>:activity:<project id>:<activity id>`、
  * 無いもの(scope=space のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。
  * プロジェクトが無いときは project_key・課題キー・URL を組み立てない。

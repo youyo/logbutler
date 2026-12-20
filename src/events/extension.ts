@@ -35,8 +35,8 @@ import {
 import {
   type ActivityLike,
   activityPayloadSchema,
-  activityProject,
   type ResolvedProject,
+  spaceActivityEvents,
   toActivityEvent,
 } from "./activity-payload";
 import {
@@ -134,8 +134,10 @@ interface StreamState {
 const ACTIVITY_DESCRIPTION =
   "[beta] Recent Backlog activity (issues, wiki, files, Git, pull requests, documents, ...), checked every 30 " +
   'seconds with your own Backlog permissions. arguments: scope (required): "project" with project_keys (1-5), or ' +
-  '"space" for the whole space (no project_keys). With scope "space", whether content of projects you have not ' +
-  "joined can be delivered has not been verified yet (the authorization matrix is pending). Optional categories / " +
+  '"space" for the whole space (no project_keys). With scope "space", metadata of projects you have not joined ' +
+  "(project_key, issue_key, type, user IDs, wiki id, repository name, URL) may be delivered; this has not been " +
+  "verified yet (the authorization matrix is pending). In a busy space, truncated is set on every check: scope " +
+  '"space" is an observation of recent events, not a full sync. Optional categories / ' +
   "activity_type_ids (AND). The payload is minimal " +
   "(no summaries, comments or user names): fetch details with the tools. Best effort: a stream ends after at most " +
   "15 minutes; reconnect with the last cursor to resume.";
@@ -572,16 +574,16 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       pageSize: EVENTS_PAGE_SIZE,
     });
     const allowed = args.type_ids === null ? null : new Set(args.type_ids);
-    const events = scan.items
-      .filter((activity) => allowed === null || allowed.has(activity.type))
-      .map((activity) => toActivityEvent(activity, activityProject(activity), deps.spaceHost));
+    // project があるはずの種類で project が欠けている・壊れているものは配らない。件数だけを記録し、truncated を付ける。
+    const { events, invalidProject } = spaceActivityEvents(scan.items, allowed, deps.spaceHost);
     const extra: Record<string, unknown> = {};
     if (scan.invalidIds > 0) extra.invalid_ids = scan.invalidIds;
+    if (invalidProject > 0) extra.invalid_project = invalidProject;
     if (scan.behindPosition) extra.behind_position = 1;
     return {
       cursor: encodeCursor(binding, { [SPACE_SOURCE]: scan.position }),
       events,
-      truncated: scan.truncated,
+      truncated: scan.truncated || invalidProject > 0,
       advanced: scan.position !== from,
       extra,
     };

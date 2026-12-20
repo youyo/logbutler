@@ -315,6 +315,7 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - 利用者は、認可マトリクス(V28)の実測を待たずに `scope=space` を入れると決めた。**参加していないプロジェクトの内容が届くおそれを受け入れる**、という利用者の決定。cto は追補 2 で、案 1(README とイベントの description に未検証と書く)と案 2(段 3a の直後の別 PR にする)の両方を条件に承認した。
 - 届きうる項目は payload の項目だけ: `project_key`、`issue_key`、種類(`type`・`type_name`・`category`)、利用者 ID(`created_user_id`)、Wiki の id(`wiki_id`)、リポジトリ名(`repository_name`)、URL。件名・本文・コメント・名前は届かない。
 - **認可マトリクスで漏れが見つかったら、この PR を revert し、既存ツール(`logbutler_activity_list` の space)の問題としても上申する**。残す条件(`scope` の明示が必須、`events=true` の opt-in、マトリクスは実測後に記入)はそのまま。
+- **すでに配ったデータは、revert しても取り消せない**(クライアントに届いたイベントは回収できない)。
 
 ### 仕様
 - `backlog.activity` の `scope` に `space` を加える。`space` のときは `project_keys` を受け付けない(指定されたら `argument_error`)。`categories` と `activity_type_ids` は project と同じ。
@@ -323,3 +324,13 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - eventId: プロジェクトのあるアクティビティは `<space>:activity:<project id>:<activity id>` のまま(project と同じ ID になるので、クライアントは重複を除ける)。プロジェクトを持たないもの(type 25・26 のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。プロジェクトは各アクティビティの `project`(id と projectKey を検証)から取り、無ければ `project_key`・課題キー・URL を組み立てない(unit で固定)。
 - 予算: プロジェクトの解決は無い。開始時の check 3(「今から」なら 1)+ 通常 (C − 1) × 3 = C × 3 = 90(`spaceActivityCallBreakdown`)。
 
+### PR #18 のレビュー後の修正(2026-12-21)
+- `project` の扱いを分けた(`spaceActivityEvents`、`src/events/activity-payload.ts`)。プロジェクトを持たない正当な種類は表(`PROJECTLESS_ACTIVITY_TYPES` = 25・26。プロジェクトグループの追加・削除)で決め、`project` が無いときだけ `<space>:activity:space:<id>` で配る。それ以外の種類で `project` が欠けている・壊れているもの(表の種類で `project` が付いていて壊れているものも)は配らず、診断ログに件数だけ(`invalid_project`)を出し、その check に `truncated: true` を付ける。`project` を検証できれば、表の種類でもプロジェクトの eventId にする。表の種類で実データに `project` が付かないかは未検証(V28)。
+- 同じアクティビティを `scope=project` と `scope=space` で取ったとき、eventId と payload が一致することを unit で固定した。
+- README とイベントの description に、参加していないプロジェクトのメタデータ(project_key・issue_key・種類・利用者 ID・Wiki の id・リポジトリ名・URL)が届く可能性があること(未検証)と、忙しいスペースでは `truncated` が常に付き、最近のイベントの観測であって全件の同期ではないことを書いた(E2E で文言を確かめる)。
+- E2E を足した: space の 429(stream を終わらせず、待ちの間は呼ばない)、忙しいスペースの truncated(読み残した古い側は次の check でも配らない)、`project` の欠けた項目を配らずに truncated と件数のログ。
+
+### 独立レビュー(PR #18。決裁とは別の意見)と採否
+- **verifier**: PASS。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。指摘 1(`project` の欠けた・壊れた項目を space の eventId で配らない)と 2(メタデータが届きうることと、忙しいスペースの truncated の明記)を採った(上の「PR #18 のレビュー後の修正」)。位置の更新・ページの境界・cursor の分離は、段 3a の共有のコード(`scanActivities`・cursor の束縛)とテストで固定済みのため、変更なし。
+- **Carbon**(agy の Carbon モデル): 未実施。回復後に #16・#17 とまとめて実施し、採否をここに追記する。

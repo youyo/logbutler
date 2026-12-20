@@ -95,14 +95,14 @@ MCP クライアント(Portal など)
 - **ベストエフォート**。stream は最大 15 分(MCP トークン・Backlog トークンの期限が早ければそこまで)で閉じる。クライアントは最後の cursor で再接続すると、その続きから受け取れる。切れていたあいだの取りこぼしを防げるかは、再接続と Backlog の履歴の保持範囲しだい
 - payload は**最小の項目**だけ(件名・本文・コメント・名前・メールアドレスは無い)。詳しい内容はツールで引く
 - 配信の保証(ベストエフォート。**欠落しないことは保証しない**):
-  - `notifications/events/active` の `truncated: true` は、検出できた打ち切りや欠落の可能性の知らせ(1 回の確認で読む上限に達した、通知の並びが崩れていて先へ進めなかった、Backlog が不正な ID を返したので捨てた)。**`false` でも欠落が無いとは限らない**
+  - `notifications/events/active` の `truncated: true` は、検出できた打ち切りや欠落の可能性の知らせ(1 回の確認で読む上限に達した、通知の並びが崩れていて先へ進めなかった、Backlog が不正な ID を返したので捨てた、`scope=space` で project があるはずのアクティビティに project が無いので捨てた)。**`false` でも欠落が無いとは限らない**
   - 再接続しても、欠落が必ず取り戻せるとは限らない(Backlog の履歴の保持範囲・stream の寿命・読む上限による)
   - 再接続で同じイベントが再び届きうる。クライアントは `eventId` で重複を除く
   - cursor を付けずに購読したときの「今から」は、購読を始めたときに観測した位置。それより前の更新は届かない
 
 | イベント | 引数 | 届く範囲 | 届かないもの |
 |---|---|---|---|
-| `backlog.activity` | `scope`(必須。`project` か `space`)、`project_keys`(`project` のとき必須で 1〜5 個。`space` では指定しない)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | `project`: 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント)。`space`: スペース全体のアクティビティ(プロジェクトを持たないプロジェクトグループの追加・削除も含む)。**`space` で参加していないプロジェクトの内容が届くかは未検証**(認可マトリクスは実測待ち) | 指定しないプロジェクト、利用者が見られないもの。`categories` を指定したときは、その外の種類(`categories` で選べない `other` は、絞り込みが無いときだけ `category: "other"` で届く) |
+| `backlog.activity` | `scope`(必須。`project` か `space`)、`project_keys`(`project` のとき必須で 1〜5 個。`space` では指定しない)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | `project`: 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント)。`space`: スペース全体のアクティビティ(プロジェクトを持たないプロジェクトグループの追加・削除も含む)。**`space` では、参加していないプロジェクトのメタデータ(project_key・issue_key・種類・利用者 ID・Wiki の id・リポジトリ名・URL)が届く可能性がある(未検証)**(認可マトリクスは実測待ち)。**忙しいスペースでは `truncated` が常に付き、最近のイベントの観測であって全件の同期ではない** | 指定しないプロジェクト、利用者が見られないもの。`categories` を指定したときは、その外の種類(`categories` で選べない `other` は、絞り込みが無いときだけ `category: "other"` で届く) |
 | `backlog.notification` | なし | 自分の通知のうち、**新しく追加されたもの**だけ | 既読・未読の変化、既存の ID のまま再び通知されたもの。購読しても通知を既読にはしない |
 
 - activity の payload: `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`

@@ -68,6 +68,8 @@ function fakeBacklog() {
     /** GET /space/activities(scope=space)が返すアクティビティ。 */
     spaceActivities: [] as (FakeActivity & { project?: Record<string, unknown> | null })[],
     spaceStatus: 200,
+    /** 次の /space/activities 取得で返す応答(先頭から 1 つずつ使う)。 */
+    spaceOverrides: [] as (() => Response)[],
     /** 次の activities 取得で返す応答(先頭から 1 つずつ使う)。 */
     activityOverrides: [] as (() => Response)[],
     projectStatus: 200,
@@ -92,10 +94,13 @@ function fakeBacklog() {
     },
     [`GET ${API}/notifications`]: (call: RecordedCall) =>
       jsonResponse(listed(s.notifications, call, false)),
-    [`GET ${API}/space/activities`]: (call: RecordedCall) =>
-      s.spaceStatus === 200
+    [`GET ${API}/space/activities`]: (call: RecordedCall) => {
+      const override = s.spaceOverrides.shift();
+      if (override) return override();
+      return s.spaceStatus === 200
         ? jsonResponse(listed(s.spaceActivities, call))
-        : jsonResponse({ errors: [{ message: "x" }] }, s.spaceStatus),
+        : jsonResponse({ errors: [{ message: "x" }] }, s.spaceStatus);
+    },
   };
   return { s, handlers };
 }
@@ -1087,6 +1092,11 @@ describe("E2E: backlog.activity の scope=space(段 3b)", () => {
     const text = await list.text();
     expect(text).toContain("scope");
     expect(text).toMatch(/not (been )?verified|unverified/i);
+    // 参加していないプロジェクトのメタデータが届きうること(未検証)と、忙しいスペースでは truncated が常に付くこと
+    expect(text).toContain("metadata of projects you have not joined");
+    expect(text).toMatch(/project_key, issue_key, type, user IDs, wiki id, repository name, URL/);
+    expect(text).toContain("truncated is set on every check");
+    expect(text).toContain("not a full sync");
   });
 
   it("スペース全体の新着を desc で取り、プロジェクトのあるものは project の eventId、無いものは space の eventId で届ける", async () => {
@@ -1178,6 +1188,74 @@ describe("E2E: backlog.activity の scope=space(段 3b)", () => {
     );
     const got = await second.until((m) => isEvent(m) && m.params.data.activity_id === 302);
     expect(got.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([301, 302]);
+  });
+
+  it("429 では stream を終わらせず、待ちの間は Backlog を呼ばずに、そのあと続きを届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(400));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 429));
+    await vi.waitUntil(() => s.spaceOverrides.length === 0, { timeout: 2_000, interval: 10 });
+    const after429 = spaceCalls(calls).length;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(spaceCalls(calls).length).toBe(after429);
+    s.spaceActivities.push(inProject(401));
+    const got = await sub.until(isEvent);
+    expect(got.find(isEvent)?.params.data.activity_id).toBe(401);
+    expect(got.some(isTerminated)).toBe(false);
+  });
+
+  it("忙しいスペース: 1 回の check で読み切れない新着は truncated を付け、新しい側だけを届ける(古い側は後からも届かない)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(1000));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    // 3 ページ(100 件ずつ)では読み切れない 400 件
+    s.spaceActivities.push(...Array.from({ length: 400 }, (_, i) => inProject(1001 + i)));
+    // SDK は truncated の active を、その check の event より先に送る。新しい側の最後(1400)まで読む
+    const first = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 1400);
+    expect(first.some((m) => isActive(m) && m.params.truncated === true)).toBe(true);
+    const delivered = first.filter(isEvent).map((m) => m.params.data.activity_id as number);
+    expect(delivered).toContain(1400);
+    expect(delivered).not.toContain(1001);
+    expect(delivered.length).toBeLessThan(400);
+    s.spaceActivities.push(inProject(1401));
+    const later = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 1401);
+    // 全件の同期ではなく最近のイベントの観測: 読み残した古い側は次の check でも配らない
+    expect(later.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([1401]);
+    expect(later.some(isTerminated)).toBe(false);
+  });
+
+  it("project があるはずの種類で project が欠けたものは配らず、truncated を付けて件数だけを記録する", async () => {
+    const logged: string[] = [];
+    const capture = (...args: unknown[]) => {
+      logged.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    };
+    const token = await login();
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation(capture);
+    }
+    const { s, handlers } = fakeBacklog();
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceActivities.push(inProject(501), issueUpdated(502), projectGroupAdded(503));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 503);
+    expect(got.some((m) => isActive(m) && m.params.truncated === true)).toBe(true);
+    expect(got.filter(isEvent).map((m) => m.params.eventId)).toEqual([
+      "example.backlog.com:activity:10:501",
+      "example.backlog.com:activity:space:503",
+    ]);
+    const check = logged.find((l) => l.includes("invalid_project"));
+    expect(check).toBeDefined();
+    expect(check).toContain('"invalid_project":1');
+    expect(check).toContain('"truncated":true');
+    expect(logged.join("\n")).not.toContain("SECRET");
   });
 
   it("開始時の 403 は SSE を開く前に forbidden(-32024)", async () => {
