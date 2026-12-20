@@ -191,10 +191,10 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - **cursor** は署名しない。版・イベント名・正規化した arguments・space と利用者のハッシュ・取得元ごとの位置を持つ。合わない・壊れた cursor は、Backlog を呼ぶ前に invalidParams(黙って「今から」に戻さない)。null は「今から」で、0 件でも null でない cursor を返す。eventId は activity が `<space>:activity:<project id>:<activity id>`(project id を残す。追補 1)、notification が `<space>:notification:<利用者のハッシュ>:<notification id>`。
 - **走査**:
   - activity は desc で読み、位置の ID 以下に届いたら止める。ID が降順でなければ、配らずに閉じる(terminated / unsupported)。
-  - notification は並びを仮定しない(追補 1)。位置より大きい ID を新着、以下を既知として読み飛ばす。新着の無いページ・短いページ・ページ上限で止め、位置は見た ID の最大値へ進める。新着より前に既知の ID が現れたら、件数だけを診断ログに出す(クライアントには出さない)。
+  - notification は ID の並びに頼って新着を決めない(追補 1)。位置より大きい ID を新着、以下を既知として読み飛ばす。新着の無いページ・短いページ・ページ上限で止め、位置は見た ID の最大値へ進める。新着より前に既知の ID が現れたら、件数だけを診断ログに出す(クライアントには出さない)。次のページへ進むのは、ページの中の ID が降順のときだけ(下の「レビュー後の修正」)。
   - 取得の失敗は位置を進めず、error 通知を出して次の間隔で再試行する。ページ上限に達したら、取れた分を配り、位置を最新へ進め、`truncated: true` を付ける(Carbon の指摘 2 のライブロックを避ける)。
 - **寿命**: 締め切りは、MCP トークンの期限(`ctx.auth.expiresAt`。秒)、Backlog トークンの期限(`backlogExpiresAt`。ミリ秒)、最大寿命 **15 分**(追補 1)のうち最も早い時刻。check の間隔は 30 秒。間隔と寿命はコードの引数(`createAuthorizationServer(env, { events })`)で注入し、環境変数にしない(ADR 0008)。
-- **予算**(ADR 0006): check の回数 C = ceil(寿命 / 間隔) + 1 = 31、1 回の check で取得元 1 つあたり最大 3 ページ。activity = P + C × P × 3(P はプロジェクト数。P = 5 で 470)、notification = C × 3 = 93。stream 用の Backlog クライアントは `maxRetries: 0` で、この値を `maxApiCalls` にする。超えたら切断する。取得の失敗が 5 回続いても切断する。`hasMore` は使わない(SDK が間隔を待たずに次の check を呼び、式から外れるため)。
+- **予算**(ADR 0006。PR #17 のレビューで数え直した。下の「レビュー後の修正」): check の回数 C = ceil(寿命 / 間隔) = 30、1 回の check で取得元 1 つあたり最大 3 ページ。activity = P(解決)+ P × 3(開始時の check)+ (C − 1) × P × 3(通常の check)= P + C × P × 3(P はプロジェクト数。P = 5 で 455)、notification = 3 + (C − 1) × 3 = C × 3 = 90。401・429・失敗した呼び出しも 1 回と数える。stream 用の Backlog クライアントは `maxRetries: 0` で、この値を `maxApiCalls` にする。超えたら切断する。取得の失敗が 5 回続いても切断する(429 は数えない)。`hasMore` は使わない(SDK が間隔を待たずに次の check を呼び、式から外れるため)。
 - **429**: push は `nextPollMs` を見ないので、closure に「次に呼んでよい時刻」(間隔の 2 倍から倍々、8 倍まで)を持ち、それまでの check は Backlog を呼ばずに同じ cursor で空の結果を返す。stream は終わらせない。開始時で cursor が無いときだけ resourceExhausted。
 - **401**: SSE を開く前に、stale の印と `backlogExpiresAt` を見る。当たれば、開始時に Backlog が 401 を返したときと同じく、HTTP 401 + `WWW-Authenticate`(既存の経路)。stream の中の 401 は、stale の印を書き終えてから切断する。再接続は開く前の検査で HTTP 401 になり、クライアントがトークンを更新する。
 - **403/404**: 開始時(プロジェクトの解決)は SSE の前に forbidden / notFound。配信中は購読全体を forbidden で終える(terminated)。
@@ -226,6 +226,26 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - `backlog.activity` で `categories` も `activity_type_ids` も指定しなければ、選べない種類(type 17 と未知の type)も `category: "other"` で届く。指定したときは Backlog に `activityTypeId[]` を渡し、Backlog が絞らずに返しても、外の種類は配らない(位置は進める)。
 - POST の応答を読み切る apiHandler の読み取りの期限・上限(上の追記で段 3 に回した、旧版レーンのバッチ + `notifications/cancelled` で待ち続ける既知の残り)は、**この PR でも扱っていない**。この PR が読み切らずに流すのは、`events=true` で本文が単独の `events/stream` の要求の SSE だけ。JSON-RPC のバッチは、2026-07-28 レーンでは SDK が 400 / -32600 で拒否し、旧版レーンには Events が無い(-32601)ので、開く前の検査を迂回して `events/stream` に届く経路は無い(E2E で固定)。
 
+### レビュー後の修正(2026-12-21、PR #17 の verifier と Sol の指摘)
+- **notification の並び(Sol 1)**: 公式の説明(https://developer.nulab.com/docs/backlog/api/2/get-notification/ と日本語版 https://developer.nulab.com/ja/docs/backlog/api/2/get-notification/)には、`order` が `asc` / `desc` で既定が `desc` とあるだけで、**何を基準に並べるかは書かれていない**。そこで次のようにした。
+  - 要求には `order=desc` を明示する。
+  - ページの中で ID が降順でなければ、次のページ(`maxId` = そのページの最小の ID)へは進まない。取れた分は配り、位置は見た最大の ID へ進め、続きを読むはずだった(新着があり満杯の)ページなら `truncated: true` を付ける。崩れた箇所の数は診断ログ(`out_of_order`)にだけ出す。
+  - 「今から」は `order=desc` の先頭 1 件(`count=1`)の ID で決める。
+- **予算の数え直し(Sol 2)**: 次は SDK 2.6.0 のソースで確かめた(`node_modules/@modelcontextprotocol/server/dist/ext/events/index.mjs`)。
+  - 開始時の check は `StreamSet.open` の中で即時に 1 回(:1946)。
+  - 次の check は、前の check が終わってから `#scheduleCheck` が間隔ぶんの setTimeout を置く(:2042-2048、`#check` の最後で次を予約 :2074)。check は重ならない(E2E で固定)。`hasMore` を返さないので、即時の再 check は無い(:1849 の `pagesOn`)。
+  - k 回目の通常の check は開始から k × 間隔より後。加えて各 fetch の前に締め切りを見る(`withDeadline`。過ぎていたら Backlog を呼ばずに切断)ので、Backlog を呼べる check は ceil(寿命 / 間隔) 回まで(期限ちょうどの check は呼ばない)。
+  - `BacklogClient` は fetch の前に回数を数える(`src/backlog/client.ts:177-178`)ので、401・429・失敗した呼び出しも 1 回に数える。式は `src/events/lifetime.ts` の `activityCallBreakdown` / `notificationCallBreakdown`(内訳: 解決・開始時・通常)。
+- **終わらせ方(Sol 3)**: 締め切り・stream の中の 401・予算切れで `server.close()` したとき、SSE の本文が終わり、そのあと Backlog を呼ばないことを E2E で固定した。クライアントが本文を cancel したときも同じ。各 fetch の前に締め切りを見て、check の途中で過ぎたら残りのページを呼ばない。予算切れの経路は、テスト用のコード引数 `callBudgetOverride` で上限を下げて通す。
+- **429(Sol 4)**: 空の結果では cursor を進めない(同じ cursor を返す。待ちのあいだの更新も、あとで届く)。**429 は連続エラー(5 回)に数えない**。待ちは間隔の 2〜8 倍で、そのあいだ Backlog を呼ばないこと、寿命が 15 分で切れることで、呼び出しは抑えられるため。成功した check で、429 の回数と連続エラーの回数をともに 0 に戻す。
+- **配信の保証(Sol 5)**: ベストエフォート。
+  - `truncated: true` は、欠落がある・ありうるという知らせ。
+  - 再接続で同じイベントが再び届きうるので、クライアントは `eventId` で重複を除く。
+  - 初回の「今から」は、購読を始めたときに観測した位置。それより前の更新は届かない。
+- **読み切らずに流す判定(Sol 6)**: `events=true` のとき、`events/stream` 以外の応答(`tools/call`・`events/list`)が有限で読み切れることを E2E で固定した。
+- **不正な ID と削除(verifier)**: 安全な整数でない ID は捨てて、件数を診断ログ(`invalid_ids`)に出す(位置が NaN にならない)。activity で最新の ID が位置より小さい(削除など)ときは、閉じずに診断ログ(`behind_position`)だけに出す。閉じると再接続を繰り返すため。
+- **ログ(verifier)**: 診断ログに、値・トークン・cursor の中身(トークン・space のホスト・プロジェクトのキー・Backlog の文面)が出ないことを、console を spy する E2E で確かめた。
+
 ### 未検証の前提(追加。manual-verification の V28〜V32)
 - V28 認可マトリクス(既存の P3 の次に見る。プロジェクトから外れたあとの `/notifications` を含む)
 - V29 `GET /notifications` は既読にしない(**notification のマージの条件**)
@@ -255,3 +275,15 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - 5-3 開始時の 401 の変換・429 の読み飛ばし・push だけの delivery → 採用
   - 5-4 例外の文面を出さない・構造化ログ → 採用
   - 5-5 Portal の `Mcp-Name`・間隔の注入・ADR の分け方 → 採用(V31、`createAuthorizationServer(env, { events })`、スキルは ADR 0023)。ただし `modernRequest` の既定は変えず、`events/*` 用に `eventsRequest`(`params.name` から `Mcp-Name` を付ける)を足した。`Mcp-Name` が無いときの 400 を確かめる既存の E2E(`mcp-2026.test.ts`)が、付かないことを前提にしているため。
+
+### 独立レビュー(PR #17。決裁とは別の意見)と採否
+- **verifier**: PASS(変異テスト 15 件。軽微な指摘のみ)。採ったもの: 安全な整数でない ID を捨てて数える、activity の最新の ID が位置より小さいときに閉じずにログだけ、診断ログに値が出ないことの E2E。
+- **Sol(`openai/gpt-6.1-sol`)**: 不可。6 点とも採った(上の「レビュー後の修正」)。
+  1. notification のページングで、並びが ID 順でないページの次へ進むと飛ばしうる → 採用(`order=desc` の明示、崩れたら次へ進まず truncated、「今から」は先頭 1 件)
+  2. 予算を SDK の check の予定に合わせて数え直す → 採用(C = ceil(寿命/間隔)、内訳、失敗も 1 回、check が重ならないことの E2E)
+  3. 終わらせ方の統合テスト → 採用(本文が終わる・そのあと呼ばない・cancel・各 fetch の前の締め切り)
+  4. 429 で cursor を進めない・連続エラーに数えるか → 採用(進めない。数えない)
+  5. 配信の保証の明記 → 採用(README と本 ADR)
+  6. 読み切らずに流す判定の E2E → 採用
+- **Carbon**(agy の Carbon モデル): 利用枠の上限で未実施。回復後に実施し、採否をここに追記する。
+

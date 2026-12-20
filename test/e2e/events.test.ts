@@ -750,3 +750,245 @@ describe("E2E: backlog.notification の stream", () => {
     expect(got.filter(isEvent).map((m) => m.params.data.notification_id)).toEqual([1]);
   });
 });
+
+describe("E2E: 終わらせ方・予算・並び・ログ(PR #17 のレビュー)", () => {
+  const note = (id: number) => ({
+    id,
+    reason: 2,
+    created: "2026-12-20T05:06:07Z",
+    project: { projectKey: "PROJ" },
+    issue: { issueKey: "PROJ-1" },
+    comment: { id: 3 },
+    sender: { id: 5 },
+  });
+  const notificationCalls = (calls: RecordedCall[]) =>
+    calls.filter((c) => c.url.startsWith(`${API}/notifications`));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("notification は order=desc を明示して取り、「今から」は先頭 1 件で決める", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.notifications.push(note(7));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    await sleep(250);
+    const queries = notificationCalls(calls).map((c) => new URL(c.url).searchParams);
+    expect(queries.length).toBeGreaterThan(1);
+    for (const q of queries) expect(q.get("order")).toBe("desc");
+    expect(queries[0]?.get("count")).toBe("1");
+  });
+
+  it("ページの中で通知 ID が降順でなければ次のページへ進まず、取れた分を配り、truncated で欠落のおそれを知らせる", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.notifications.push(note(50));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    const before = notificationCalls(calls).length;
+    // 満杯(100 件)で、並びが崩れたページ(先頭の 2 件が入れ替わっている)。その後ろにも古い通知がある。
+    const ids = Array.from({ length: 100 }, (_, i) => 200 - i);
+    [ids[0], ids[1]] = [ids[1] as number, ids[0] as number];
+    s.notifications.splice(0, s.notifications.length, ...ids.map(note), ...[60, 55].map(note));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.notification_id === 200);
+    const truncatedActive = got.find((m) => isActive(m) && m.params.truncated === true);
+    expect(truncatedActive).toBeDefined();
+    expect(got.filter(isEvent)).toHaveLength(100);
+    // 並びの崩れたページの次(maxId)は読まない
+    const scanCalls = notificationCalls(calls).slice(before);
+    expect(scanCalls.some((c) => new URL(c.url).searchParams.has("maxId"))).toBe(false);
+  });
+
+  it("check は重ならない(前の check の取得が終わるまで次の check は始まらない)", async () => {
+    const token = await login();
+    const { handlers } = fakeBacklog();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let done = 0;
+    const { calls } = mockOutboundFetch({
+      ...handlers,
+      [`GET ${API}/notifications`]: async (call: RecordedCall) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await sleep(250);
+        inFlight--;
+        done++;
+        return handlers[`GET ${API}/notifications`](call);
+      },
+    });
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    await vi.waitUntil(() => done >= 4, { timeout: 4_000, interval: 20 });
+    expect(maxInFlight).toBe(1);
+    expect(notificationCalls(calls).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("締め切りで切ると SSE の本文が終わり、そのあと Backlog を呼ばない(タイマーが残らない)", async () => {
+    const short = makeTarget({ checkIntervalMs: 100, maxLifetimeMs: 600 });
+    const token = await login(short);
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}, { target: short }));
+    await sub.rest(5_000);
+    expect(sub.closed).toBe(true);
+    const after = calls.length;
+    await sleep(400);
+    expect(calls.length).toBe(after);
+  });
+
+  it("各 fetch の前に締め切りを見る(check の途中で締め切りを過ぎたら、残りのページを呼ばない)", async () => {
+    const lifetime = 700;
+    const short = makeTarget({ checkIntervalMs: 100, maxLifetimeMs: lifetime });
+    const token = await login(short);
+    const { s, handlers } = fakeBacklog();
+    s.notifications.push(note(1));
+    const startedAt: number[] = [];
+    let slow = false;
+    mockOutboundFetch({
+      ...handlers,
+      [`GET ${API}/notifications`]: async (call: RecordedCall) => {
+        startedAt.push(performance.now());
+        if (slow) await sleep(400);
+        return handlers[`GET ${API}/notifications`](call);
+      },
+    });
+    const opened = performance.now();
+    const sub = sse(await stream(token, "backlog.notification", {}, { target: short }));
+    await sub.until(isActive);
+    // 満杯のページが 3 枚続く(1 ページ 400ms)。2 枚目の途中で締め切りを過ぎる。
+    s.notifications.splice(
+      0,
+      s.notifications.length,
+      ...Array.from({ length: 300 }, (_, i) => note(1000 - i)),
+    );
+    slow = true;
+    await sub.rest(5_000);
+    await sleep(500);
+    expect(sub.closed).toBe(true);
+    for (const t of startedAt) expect(t - opened).toBeLessThan(lifetime + 100);
+  });
+
+  it("stream の中の 401 で切ると SSE の本文が終わり、そのあと Backlog を呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    await sub.until(isActive);
+    s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 401));
+    await sub.rest();
+    expect(sub.closed).toBe(true);
+    const after = calls.length;
+    await sleep(400);
+    expect(calls.length).toBe(after);
+  });
+
+  it("予算を使い切ったら terminated なしで切り、SSE の本文が終わり、それ以上 Backlog を呼ばない", async () => {
+    const tight = makeTarget({ checkIntervalMs: 100, maxLifetimeMs: 5_000, callBudgetOverride: 3 });
+    const token = await login(tight);
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}, { target: tight }));
+    const all = await sub.rest(3_000);
+    expect(sub.closed).toBe(true);
+    expect(all.some(isTerminated)).toBe(false);
+    expect(notificationCalls(calls)).toHaveLength(3);
+    await sleep(400);
+    expect(notificationCalls(calls)).toHaveLength(3);
+  });
+
+  it("クライアントが途中で切ったら(本文を cancel)、そのあと Backlog を呼ばない", async () => {
+    const token = await login();
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    await sleep(250);
+    await sub.cancel();
+    await sleep(50);
+    const after = calls.length;
+    await sleep(400);
+    expect(calls.length).toBe(after);
+  });
+
+  it("429 は連続エラーに数えない(続いても stream を閉じない)。待ちのあいだ cursor を進めないので、その間の更新も届く", async () => {
+    const quick = makeTarget({ checkIntervalMs: 50, maxLifetimeMs: 6_000 });
+    const token = await login(quick);
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS, { target: quick }));
+    await sub.until(isActive);
+    // 429 の間に起きた更新(101)
+    s.activities.push(issueUpdated(101));
+    for (let i = 0; i < 6; i++) {
+      s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 429));
+    }
+    const got = await sub.until(isEvent, 5_000);
+    expect(got.find(isEvent)?.params.data.activity_id).toBe(101);
+    expect(s.activityOverrides).toHaveLength(0);
+    expect(sub.closed).toBe(false);
+    expect(got.some(isTerminated)).toBe(false);
+  });
+
+  it("events=true でも events/stream 以外の応答は有限で、読み切れる(tools/call・events/list)", async () => {
+    const token = await login();
+    mockOutboundFetch(fakeBacklog().handlers);
+    const within = <T>(p: Promise<T>) =>
+      Promise.race([
+        p,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("2 秒で読み切れない")), 2_000),
+        ),
+      ]);
+    const call = await modernRequest(
+      token,
+      "tools/call",
+      { name: "logbutler_user_me", arguments: {} },
+      { url: EVENTS_URL, fetch: FAST.fetch },
+    );
+    expect(await within(call.text())).toContain('"id\\":42');
+    const list = await eventsRequest(
+      token,
+      "events/list",
+      {},
+      { url: EVENTS_URL, fetch: FAST.fetch },
+    );
+    expect(await within(list.text())).toContain("backlog.notification");
+  });
+
+  it("診断ログに値・トークン・cursor の中身を出さない", async () => {
+    const logged: string[] = [];
+    const capture = (...args: unknown[]) => {
+      logged.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    };
+    const token = await login();
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation(capture);
+    }
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    const [active] = await sub.until(isActive);
+    s.activities.push(issueUpdated(101));
+    await sub.until(isEvent);
+    s.activityOverrides.push(() =>
+      jsonResponse({ errors: [{ message: "SECRET BACKLOG MESSAGE" }] }, 503),
+    );
+    await sub.until(isEventsError);
+    s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 401));
+    await sub.rest();
+    expect(logged.some((l) => l.includes("events_stream_start"))).toBe(true);
+    expect(logged.some((l) => l.includes("events_check"))).toBe(true);
+    const all = logged.join("\n");
+    for (const secret of [
+      token,
+      "backlog-at-1",
+      active.params.cursor as string,
+      "SECRET",
+      "secret@example.com",
+      "PROJ",
+      "example.backlog.com",
+    ]) {
+      expect(all).not.toContain(secret);
+    }
+  });
+});

@@ -42,7 +42,13 @@ describe("scanActivities(desc。位置の ID 以下に届いたら止める)", (
   it("新着が無ければ位置はそのまま", async () => {
     const src = descSource([1, 2, 3]);
     const r = await scanActivities(src.fetchPage, 3, { maxPages: 3, pageSize: 100 });
-    expect(r).toEqual({ items: [], position: 3, truncated: false });
+    expect(r).toEqual({
+      items: [],
+      position: 3,
+      truncated: false,
+      invalidIds: 0,
+      behindPosition: false,
+    });
   });
 
   it("複数ページを maxId(最後に見た ID。包含でも排他でも取りこぼさない)で遡り、重複は捨てる", async () => {
@@ -79,6 +85,32 @@ describe("scanActivities(desc。位置の ID 以下に届いたら止める)", (
     await expect(scanActivities(fetchPage, 1, { maxPages: 3, pageSize: 2 })).rejects.toThrow(
       OrderViolationError,
     );
+  });
+
+  it("最新の ID が位置より小さい(削除など)ときは閉じずに、behindPosition だけを立てる", async () => {
+    const src = descSource([5, 6, 8]);
+    const r = await scanActivities(src.fetchPage, 10, { maxPages: 3, pageSize: 100 });
+    expect(r).toEqual({
+      items: [],
+      position: 10,
+      truncated: false,
+      invalidIds: 0,
+      behindPosition: true,
+    });
+  });
+
+  it("安全な整数でない ID は捨てて数える(位置が NaN にならない)", async () => {
+    const fetchPage = async () => [
+      { id: 12 },
+      { id: Number.NaN },
+      { id: 11.5 },
+      { id: 2 ** 60 },
+      { id: 11 },
+    ];
+    const r = await scanActivities(fetchPage, 10, { maxPages: 3, pageSize: 100 });
+    expect(r.items.map((a) => a.id)).toEqual([11, 12]);
+    expect(r.position).toBe(12);
+    expect(r.invalidIds).toBe(3);
   });
 
   it("latestActivityPosition: 最新 1 件の ID(無ければ 0)", async () => {
@@ -123,7 +155,14 @@ describe("scanNotifications(並びを仮定しない)", () => {
   it("新着が 1 件も無いページで止める(満杯でも次を読まない)", async () => {
     const src = listSource(range(1, 30).reverse());
     const r = await scanNotifications(src.fetchPage, 30, { maxPages: 3, pageSize: 10 });
-    expect(r).toEqual({ items: [], position: 30, truncated: false, knownBeforeNew: 0 });
+    expect(r).toEqual({
+      items: [],
+      position: 30,
+      truncated: false,
+      knownBeforeNew: 0,
+      outOfOrder: 0,
+      invalidIds: 0,
+    });
     expect(src.calls).toHaveLength(1);
   });
 
@@ -143,8 +182,31 @@ describe("scanNotifications(並びを仮定しない)", () => {
     expect(r.truncated).toBe(true);
   });
 
-  it("latestNotificationPosition: 1 ページの最大の ID(並びを仮定しない。無ければ 0)", async () => {
-    expect(await latestNotificationPosition(listSource([3, 9, 4]).fetchPage)).toBe(9);
+  it("ページの中で ID が降順でなければ、次のページへ進まない。取れた分を配り、位置は見た最大へ、truncated を付け、件数を数える", async () => {
+    const src = listSource([12, 15, 11, 9, 8, 7]);
+    const r = await scanNotifications(src.fetchPage, 10, { maxPages: 3, pageSize: 3 });
+    expect(r.items.map((n) => n.id)).toEqual([11, 12, 15]);
+    expect(r.position).toBe(15);
+    expect(r.truncated).toBe(true);
+    expect(r.outOfOrder).toBe(1);
+    expect(src.calls).toHaveLength(1);
+  });
+
+  it("安全な整数でない ID は捨てて数える", async () => {
+    const src = listSource([]);
+    const fetchPage = async () => [{ id: 12 }, { id: Number.NaN }, { id: -1 }, { id: 11 }];
+    const r = await scanNotifications(fetchPage, 10, { maxPages: 3, pageSize: 100 });
+    expect(r.items.map((n) => n.id)).toEqual([11, 12]);
+    expect(r.position).toBe(12);
+    expect(r.invalidIds).toBe(2);
+    expect(src.calls).toHaveLength(0);
+  });
+
+  it("latestNotificationPosition: order=desc の先頭 1 件の ID(無ければ 0。不正な ID は 0 扱い)", async () => {
+    const src = listSource([9, 3, 4]);
+    expect(await latestNotificationPosition(src.fetchPage)).toBe(9);
+    expect(src.calls).toEqual([{ count: 1 }]);
     expect(await latestNotificationPosition(listSource([]).fetchPage)).toBe(0);
+    expect(await latestNotificationPosition(async () => [{ id: Number.NaN }])).toBe(0);
   });
 });

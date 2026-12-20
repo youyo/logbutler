@@ -13,9 +13,13 @@ export interface EventsRuntimeOptions {
   checkIntervalMs: number;
   /** stream の最大寿命(ミリ秒)。 */
   maxLifetimeMs: number;
+  /** 1 本の stream の呼び出しの上限を式の値より小さくする(テスト用。予算切れの経路を通すため)。省略時は式の値。 */
+  callBudgetOverride?: number;
 }
 
-export const DEFAULT_EVENTS_RUNTIME: Readonly<EventsRuntimeOptions> = {
+export const DEFAULT_EVENTS_RUNTIME: Readonly<
+  Required<Omit<EventsRuntimeOptions, "callBudgetOverride">>
+> = {
   checkIntervalMs: 30_000,
   maxLifetimeMs: 15 * 60_000,
 };
@@ -43,24 +47,85 @@ export function streamDeadline(input: {
   return Math.min(...candidates);
 }
 
-/** 1 本の stream の check の回数の上限 = ceil(寿命 / 間隔) + 1(開始時の check)。 */
+/**
+ * 1 本の stream で Backlog を呼びうる check の回数 = ceil(寿命 / 間隔)。
+ *
+ * SDK 2.6.0 の push(`node_modules/@modelcontextprotocol/server/dist/ext/events/index.mjs`):
+ * - 開始時の check は `StreamSet.open` の中で即時に 1 回(:1946 の `startCheck`)
+ * - 次の check は、前の check が終わってから `#scheduleCheck` が間隔ぶんの setTimeout を置く(:2042-2048。
+ *   `#check` の最後で次を予約する :2074)。check は重ならない。`hasMore` を返さないので、間隔なしの再 check は無い(:1849)
+ * - したがって k 回目の通常の check は開始から k × 間隔より後。各 fetch の前に締め切りを見る(withDeadline)ので、
+ *   Backlog を呼べるのは k × 間隔 < 寿命 のとき、つまり k ≤ ceil(寿命 / 間隔) - 1
+ */
 export function maxChecks(maxLifetimeMs: number, checkIntervalMs: number): number {
-  return Math.ceil(maxLifetimeMs / checkIntervalMs) + 1;
+  return Math.max(1, Math.ceil(maxLifetimeMs / checkIntervalMs));
 }
 
-/** activity: プロジェクト数(開始時の key → ID の解決) + check の回数 × プロジェクト数 × ページ上限。 */
+export interface CallBreakdown {
+  /** 開始時の check(cursor があれば通常の走査と同じ。「今から」はそれより少ない)。 */
+  initial: number;
+  /** 通常の check(開始時の 1 回を除く)。 */
+  regular: number;
+  total: number;
+}
+
+/**
+ * activity の内訳。401・429・失敗した呼び出しも 1 回と数える(BacklogClient は fetch の前に数える。maxRetries 0)。
+ * - resolve: プロジェクトの key → ID の解決(開始時に P 回)
+ * - initial: 「今から」なら P(count=1)、cursor があれば P × ページ上限
+ * - regular: (check の回数 - 1) × P × ページ上限
+ */
+export function activityCallBreakdown(
+  input: { projects: number } & EventsRuntimeOptions,
+): CallBreakdown & { resolve: number } {
+  const perCheck = input.projects * ACTIVITY_MAX_PAGES_PER_CHECK;
+  const regular = (maxChecks(input.maxLifetimeMs, input.checkIntervalMs) - 1) * perCheck;
+  return {
+    resolve: input.projects,
+    initial: perCheck,
+    regular,
+    total: input.projects + perCheck + regular,
+  };
+}
+
+/** notification の内訳。initial は「今から」なら 1(order=desc の先頭)、cursor があればページ上限。 */
+export function notificationCallBreakdown(input: EventsRuntimeOptions): CallBreakdown {
+  const perCheck = NOTIFICATION_MAX_PAGES_PER_CHECK;
+  const regular = (maxChecks(input.maxLifetimeMs, input.checkIntervalMs) - 1) * perCheck;
+  return { initial: perCheck, regular, total: perCheck + regular };
+}
+
+/** activity: P + ceil(寿命/間隔) × P × 3(P = 5、既定で 455)。 */
 export function activityCallBudget(input: { projects: number } & EventsRuntimeOptions): number {
-  return (
-    input.projects +
-    maxChecks(input.maxLifetimeMs, input.checkIntervalMs) *
-      input.projects *
-      ACTIVITY_MAX_PAGES_PER_CHECK
-  );
+  return activityCallBreakdown(input).total;
 }
 
-/** notification: check の回数 × ページ上限(解決は無い)。 */
+/** notification: ceil(寿命/間隔) × 3(既定で 90)。 */
 export function notificationCallBudget(input: EventsRuntimeOptions): number {
-  return maxChecks(input.maxLifetimeMs, input.checkIntervalMs) * NOTIFICATION_MAX_PAGES_PER_CHECK;
+  return notificationCallBreakdown(input).total;
+}
+
+/** 締め切りを過ぎてから Backlog を呼ぼうとした。 */
+export class StreamDeadlineError extends Error {
+  constructor() {
+    super("The stream reached its deadline");
+    this.name = "StreamDeadlineError";
+  }
+}
+
+/** 各 fetch の前に締め切りを見る。過ぎていたら Backlog を呼ばずに StreamDeadlineError。 */
+export function withDeadline<C extends { request: (...args: never[]) => Promise<unknown> }>(
+  client: C,
+  deadline: number,
+  now: () => number,
+): C {
+  return {
+    ...client,
+    request: ((...args: Parameters<C["request"]>) => {
+      if (now() >= deadline) return Promise.reject(new StreamDeadlineError());
+      return client.request(...args);
+    }) as C["request"],
+  };
 }
 
 /** 429 が n 回続いたときの待ち: 間隔の 2 倍から倍々で、間隔の 8 倍まで。 */

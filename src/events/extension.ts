@@ -48,7 +48,9 @@ import {
   NOTIFICATION_MAX_PAGES_PER_CHECK,
   notificationCallBudget,
   rateLimitBackoffMs,
+  StreamDeadlineError,
   streamDeadline,
+  withDeadline,
 } from "./lifetime";
 import {
   type NotificationLike,
@@ -244,17 +246,20 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     deps.disconnect();
   }
 
-  function begin(name: string, subscriptionId: string, signal: AbortSignal, budget: number) {
+  function begin(name: string, subscriptionId: string, signal: AbortSignal, formula: number) {
     const started = now();
+    const budget = deps.runtime.callBudgetOverride ?? formula;
+    const deadline = streamDeadline({
+      now: started,
+      authExpiresAtSeconds: deps.authExpiresAtSeconds,
+      backlogExpiresAtMs: deps.backlogExpiresAtMs,
+      maxLifetimeMs: deps.runtime.maxLifetimeMs,
+    });
     const state: StreamState = {
       name,
-      client: deps.createClient(budget),
-      deadline: streamDeadline({
-        now: started,
-        authExpiresAtSeconds: deps.authExpiresAtSeconds,
-        backlogExpiresAtMs: deps.backlogExpiresAtMs,
-        maxLifetimeMs: deps.runtime.maxLifetimeMs,
-      }),
+      // 各 fetch の前に締め切りを見る(過ぎていたら呼ばない)。
+      client: withDeadline(deps.createClient(budget), deadline, now),
+      deadline,
       started: false,
       expired: false,
       ended: false,
@@ -376,6 +381,11 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       close(state, "call_budget");
       return same;
     }
+    if (error instanceof StreamDeadlineError) {
+      if (start) throw fixed.deadline();
+      close(state, "deadline");
+      return same;
+    }
     if (error instanceof OrderViolationError) {
       state.endReason = "order_violation";
       throw fixed.order();
@@ -478,6 +488,8 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     const events = [];
     let truncated = false;
     let advanced = false;
+    let invalidIds = 0;
+    let behind = 0;
     for (const project of projects) {
       const from = positions[String(project.id)] as number;
       const scan = await scanActivities(fetchFor(project), from, {
@@ -492,8 +504,14 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       next[String(project.id)] = scan.position;
       truncated ||= scan.truncated;
       advanced ||= scan.position !== from;
+      invalidIds += scan.invalidIds;
+      // 最新の ID が位置より小さい(削除など)。閉じると再接続を繰り返すので、診断ログだけに出す。
+      if (scan.behindPosition) behind++;
     }
-    return { cursor: encodeCursor(binding, next), events, truncated, advanced };
+    const extra: Record<string, unknown> = {};
+    if (invalidIds > 0) extra.invalid_ids = invalidIds;
+    if (behind > 0) extra.behind_position = behind;
+    return { cursor: encodeCursor(binding, next), events, truncated, advanced, extra };
   }
 
   // ---- backlog.notification ----
@@ -530,11 +548,12 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     // 取得だけ。既読化の API は呼ばない(GET は既読にしない前提。manual-verification で確かめる)。
     const fetchPage: FetchPage<NotificationLike> = async ({ maxId, count }) =>
       (await state.client.request<NotificationLike[]>("GET", "/notifications", {
-        query: { count, maxId },
+        // 並びは order=desc を明示する(Backlog の既定も desc。並びの基準は公式に書かれていない。ADR 0022)。
+        query: { count, maxId, order: "desc" },
       })) ?? [];
 
     if (positions === null) {
-      const position = await latestNotificationPosition(fetchPage, EVENTS_PAGE_SIZE);
+      const position = await latestNotificationPosition(fetchPage);
       return {
         cursor: encodeCursor(binding, { [NOTIFICATION_SOURCE]: position }),
         events: [],
@@ -553,7 +572,11 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       events: scan.items.map((n) => toNotificationEvent(n, deps.spaceHost, principalValue)),
       truncated: scan.truncated,
       advanced: scan.position !== from,
-      ...(scan.knownBeforeNew > 0 ? { extra: { known_before_new: scan.knownBeforeNew } } : {}),
+      extra: {
+        ...(scan.knownBeforeNew > 0 ? { known_before_new: scan.knownBeforeNew } : {}),
+        ...(scan.outOfOrder > 0 ? { out_of_order: scan.outOfOrder } : {}),
+        ...(scan.invalidIds > 0 ? { invalid_ids: scan.invalidIds } : {}),
+      },
     };
   }
 

@@ -31,9 +31,15 @@ export interface ScanResult<T> {
   items: T[];
   /** 次の位置。 */
   position: number;
-  /** ページ上限で止めた(取りこぼしがありうる)。 */
+  /** 欠落がある・ありうる(ページ上限で止めた、notification の並びが崩れていて先へ進めなかった)。 */
   truncated: boolean;
+  /** 安全な整数でない ID を捨てた件数(診断ログ用)。 */
+  invalidIds: number;
 }
+
+/** ID として使える値か(正の安全な整数)。それ以外は捨てて数える(位置が NaN にならないように)。 */
+export const isValidId = (id: unknown): id is number =>
+  typeof id === "number" && Number.isSafeInteger(id) && id > 0;
 
 export class OrderViolationError extends Error {
   constructor() {
@@ -42,18 +48,27 @@ export class OrderViolationError extends Error {
   }
 }
 
+export interface ActivityScanResult<T> extends ScanResult<T> {
+  /** 最新の ID が位置より小さかった(削除など)。閉じずに診断ログだけに出す(閉じると再接続を繰り返すため)。 */
+  behindPosition: boolean;
+}
+
 export async function scanActivities<T extends IdItem>(
   fetchPage: FetchPage<T>,
   from: number,
   options: ScanOptions,
-): Promise<ScanResult<T>> {
+): Promise<ActivityScanResult<T>> {
   const fresh: T[] = []; // 新しい順
   let last: number | undefined;
   let maxId: number | undefined;
-  const done = (truncated: boolean): ScanResult<T> => ({
+  let invalidIds = 0;
+  let behindPosition = false;
+  const done = (truncated: boolean): ActivityScanResult<T> => ({
     items: [...fresh].reverse(),
     position: Math.max(from, fresh[0]?.id ?? from),
     truncated,
+    invalidIds,
+    behindPosition,
   });
 
   for (let page = 0; page < options.maxPages; page++) {
@@ -61,12 +76,22 @@ export async function scanActivities<T extends IdItem>(
       maxId === undefined ? { count: options.pageSize } : { maxId, count: options.pageSize },
     );
     let reachedPosition = false;
-    for (const [index, item] of batch.entries()) {
+    let firstInPage = true;
+    for (const item of batch) {
+      if (!isValidId(item.id)) {
+        invalidIds++;
+        continue;
+      }
+      if (last === undefined && item.id < from) behindPosition = true;
       if (last !== undefined) {
         // maxId が包含なら、前のページの最後がもう一度先頭に来る。
-        if (page > 0 && index === 0 && item.id === last) continue;
+        if (page > 0 && firstInPage && item.id === last) {
+          firstInPage = false;
+          continue;
+        }
         if (item.id >= last) throw new OrderViolationError();
       }
+      firstInPage = false;
       last = item.id;
       if (item.id <= from) {
         reachedPosition = true;
@@ -86,8 +111,17 @@ export async function scanActivities<T extends IdItem>(
 export interface NotificationScanResult<T> extends ScanResult<T> {
   /** 新着より前に既知の ID が現れた件数(診断ログ用)。 */
   knownBeforeNew: number;
+  /** ページの中で ID が降順でなかった箇所の数(診断ログ用)。 */
+  outOfOrder: number;
 }
 
+/**
+ * notification の走査。要求は order=desc(拡張が付ける)。
+ * - 新着は ID が位置より大きいもの。位置以下は既知として読み飛ばす
+ * - 新着の無いページ・短いページ・ページ上限で止める。位置は見た ID の最大値へ進める
+ * - ページの中で ID が降順でなければ、次のページ(maxId = そのページの最小の ID)へは進まない。続きを読むはずだった
+ *   (新着があり、満杯の)ページなら truncated を付ける。取れた分は配る
+ */
 export async function scanNotifications<T extends IdItem>(
   fetchPage: FetchPage<T>,
   from: number,
@@ -96,12 +130,16 @@ export async function scanNotifications<T extends IdItem>(
   const seen = new Map<number, T>();
   let position = from;
   let knownBeforeNew = 0;
+  let outOfOrder = 0;
+  let invalidIds = 0;
   let maxId: number | undefined;
   const done = (truncated: boolean): NotificationScanResult<T> => ({
     items: [...seen.values()].sort((a, b) => a.id - b.id),
     position,
     truncated,
     knownBeforeNew,
+    outOfOrder,
+    invalidIds,
   });
 
   for (let page = 0; page < options.maxPages; page++) {
@@ -110,8 +148,19 @@ export async function scanNotifications<T extends IdItem>(
     );
     let freshInPage = 0;
     let knownSeen = false;
+    let disordered = false;
+    let previous: number | undefined;
     let minId = Number.POSITIVE_INFINITY;
     for (const item of batch) {
+      if (!isValidId(item.id)) {
+        invalidIds++;
+        continue;
+      }
+      if (previous !== undefined && item.id >= previous) {
+        outOfOrder++;
+        disordered = true;
+      }
+      previous = item.id;
       minId = Math.min(minId, item.id);
       position = Math.max(position, item.id);
       if (item.id > from) {
@@ -124,25 +173,24 @@ export async function scanNotifications<T extends IdItem>(
       }
     }
     if (freshInPage === 0 || batch.length < options.pageSize) return done(false);
-    if (page === options.maxPages - 1) return done(true);
+    if (disordered || page === options.maxPages - 1) return done(true);
     maxId = minId;
   }
   return done(false);
 }
 
-/** 「今から」の位置(activity): 最新 1 件の ID。無ければ 0。 */
+/** 「今から」の位置(activity): order=desc の先頭 1 件の ID。無い・不正なら 0。 */
 export async function latestActivityPosition<T extends IdItem>(
   fetchPage: FetchPage<T>,
 ): Promise<number> {
   const [latest] = await fetchPage({ count: 1 });
-  return latest?.id ?? 0;
+  return isValidId(latest?.id) ? latest.id : 0;
 }
 
-/** 「今から」の位置(notification): 1 ページ(100 件)の最大の ID(並びを仮定しない)。無ければ 0。 */
+/** 「今から」の位置(notification): order=desc の先頭 1 件の ID(購読を始めたときに観測した位置)。無い・不正なら 0。 */
 export async function latestNotificationPosition<T extends IdItem>(
   fetchPage: FetchPage<T>,
-  pageSize = 100,
 ): Promise<number> {
-  const batch = await fetchPage({ count: pageSize });
-  return batch.reduce((max, item) => Math.max(max, item.id), 0);
+  const [latest] = await fetchPage({ count: 1 });
+  return isValidId(latest?.id) ? latest.id : 0;
 }
