@@ -176,6 +176,25 @@ describe("scanNotifications(並びを仮定しない)", () => {
     expect(src.calls.map((c) => c.maxId)).toEqual([undefined, 16, 7]);
   });
 
+  it("並びが崩れていないページの最小の ID が位置以下なら、満杯でも次を読まない(過去の通知が 100 件以上で新着 1 件。Carbon の指摘 3)", async () => {
+    const src = listSource(range(1, 1001).reverse());
+    const r = await scanNotifications(src.fetchPage, 1000, { maxPages: 3, pageSize: 100 });
+    expect(r.items.map((n) => n.id)).toEqual([1001]);
+    expect(r.position).toBe(1001);
+    expect(r.truncated).toBe(false);
+    expect(src.calls).toHaveLength(1);
+  });
+
+  it("並びが崩れたページは、最小の ID が位置以下でも truncated(既存の規則のまま)", async () => {
+    const order = range(1, 1001).reverse();
+    [order[0], order[1]] = [order[1] as number, order[0] as number];
+    const src = listSource(order);
+    const r = await scanNotifications(src.fetchPage, 1000, { maxPages: 3, pageSize: 100 });
+    expect(r.items.map((n) => n.id)).toEqual([1001]);
+    expect(r.truncated).toBe(true);
+    expect(src.calls).toHaveLength(1);
+  });
+
   it("ページ上限に達したら、取れた分を配り、位置を最新へ進め、truncated を付ける", async () => {
     const src = listSource(range(1, 100).reverse());
     const r = await scanNotifications(src.fetchPage, 3, { maxPages: 2, pageSize: 10 });

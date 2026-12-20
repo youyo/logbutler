@@ -5,6 +5,7 @@ import {
   EventArgumentError,
   normalizeActivityArgs,
   OFFICIAL_ACTIVITY_TYPE_IDS,
+  PROJECT_KEY_PATTERN,
 } from "../../src/events/activity-filter";
 import { activityPayloadSchema, toActivityEvent } from "../../src/events/activity-payload";
 
@@ -148,6 +149,54 @@ describe("normalizeActivityArgs(arguments の検証と正規化)", () => {
     expect(() => normalizeActivityArgs({ scope: "space", project_keys: ["P"] } as never)).toThrow(
       EventArgumentError,
     );
+  });
+});
+
+describe("プロジェクトキーの形(Carbon の指摘 2。先頭の制限は無く、文字の許可リストは保つ)", () => {
+  it.each(["PROJ", "2026_DEV", "01_OPS", "_SANDBOX", "A", "9"])("%s は通る", (key) => {
+    expect(PROJECT_KEY_PATTERN.test(key)).toBe(true);
+    expect(normalizeActivityArgs({ scope: "project", project_keys: [key] }).project_keys).toEqual([
+      key,
+    ]);
+  });
+
+  it.each([
+    "",
+    "PR/OJ",
+    "PROJ?x",
+    "PROJ#1",
+    "PR.OJ",
+    "..",
+    "PROJ%2F",
+    "PROJ-1",
+    "PR OJ",
+    "proj",
+    "ＰＲＯＪ",
+  ])("%j は許可リストの外なので通らない(URL と eventId にエスケープなしで入るため)", (key) => {
+    expect(PROJECT_KEY_PATTERN.test(key)).toBe(false);
+  });
+
+  it.each(["PR/OJ", "PROJ?x", "PROJ#1", "PR.OJ", "PROJ%2F", "PROJ-1"])(
+    "%j の project_keys は argument_error",
+    (key) => {
+      expect(() => normalizeActivityArgs({ scope: "project", project_keys: [key] })).toThrow(
+        EventArgumentError,
+      );
+    },
+  );
+
+  it("数字で始まるキーでも、課題の URL と eventId を組み立てる", () => {
+    const ev = toActivityEvent(
+      { id: 700, type: 2, content: { key_id: 3 } },
+      { id: 12, key: "2026_DEV" },
+      HOST,
+    );
+    expect(ev.eventId).toBe(`${HOST}:activity:12:700`);
+    expect(ev.data).toMatchObject({
+      project_key: "2026_DEV",
+      issue_key: "2026_DEV-3",
+      url: `https://${HOST}/view/2026_DEV-3`,
+    });
   });
 });
 

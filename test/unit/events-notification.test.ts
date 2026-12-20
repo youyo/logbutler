@@ -54,6 +54,33 @@ describe("toNotificationEvent(payload の許可リスト)", () => {
     sender: { id: 5, userId: "bob", name: "SECRET SENDER", mailAddress: "bob@example.com" },
   };
 
+  it("数字・_ で始まるプロジェクトキー(2026_DEV)でも、project_key・issue_key・comment_id・URL を出す(Carbon の指摘 2)", () => {
+    const ev = toNotificationEvent(
+      {
+        ...full,
+        project: { id: 12, projectKey: "2026_DEV" },
+        issue: { id: 21, issueKey: "2026_DEV-7" },
+      },
+      HOST,
+      USER,
+    );
+    expect(ev.data).toMatchObject({
+      project_key: "2026_DEV",
+      issue_key: "2026_DEV-7",
+      comment_id: 30,
+      url: "https://example.backlog.com/view/2026_DEV-7#comment-30",
+    });
+  });
+
+  it.each(["PR/OJ-1", "PROJ-1?x", "PR.OJ-1", "proj-1", "PROJ-1#c", "PROJ-x", "-1"])(
+    "課題キー %j は許可リストの外なので出さない",
+    (issueKey) => {
+      const ev = toNotificationEvent({ ...full, issue: { id: 21, issueKey } }, HOST, USER);
+      expect(ev.data.issue_key).toBeUndefined();
+      expect(JSON.stringify(ev)).not.toContain(`"${issueKey}"`);
+    },
+  );
+
   it("課題のコメント: 許可した項目と、コメントへの URL。本文・名前・メールは出さない", () => {
     const ev = toNotificationEvent(full, HOST, USER);
     expect(ev).toEqual({

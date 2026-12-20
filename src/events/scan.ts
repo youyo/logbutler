@@ -173,7 +173,10 @@ export async function scanNotifications<T extends IdItem>(
         knownSeen = true;
       }
     }
-    if (freshInPage === 0 || batch.length < options.pageSize) return done(false);
+    // 並びが崩れていないページで最小の ID が位置以下なら、次のページ(maxId ≤ 位置)に新着は無い(Carbon の指摘 3)。
+    if (freshInPage === 0 || batch.length < options.pageSize || (!disordered && minId <= from)) {
+      return done(false);
+    }
     if (disordered || page === options.maxPages - 1) return done(true);
     maxId = minId;
   }

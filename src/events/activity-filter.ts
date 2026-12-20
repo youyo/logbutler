@@ -51,8 +51,12 @@ export const activityCategory = (type: number): ActivityCategoryLabel =>
 /** 購読できるプロジェクトの数の上限(project の activities は 1 回 1 プロジェクト)。 */
 export const MAX_PROJECT_KEYS = 5;
 
-/** Backlog のプロジェクトキーの形(英大文字で始まり、英大文字・数字・`_`)。 */
-export const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+/**
+ * Backlog のプロジェクトキーの形。公式(Add Project の projectKey)は「英大文字(A-Z)・数字(0-9)・`_`」で、
+ * 先頭の文字の制限は書かれていない(`2026_DEV` などもありうる。Carbon の指摘 2)。
+ * 文字の許可リストは保つ(キーはエスケープせずに URL と eventId に入るため。cto 第 5 報の追補)。
+ */
+export const PROJECT_KEY_PATTERN = /^[A-Z0-9_]+$/;
 
 /** arguments の意味の誤り。拡張は EventsError("invalidParams") に読み替える(argument_error 相当)。 */
 export class EventArgumentError extends Error {

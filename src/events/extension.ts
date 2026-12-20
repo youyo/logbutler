@@ -38,7 +38,14 @@ import {
   type ResolvedProject,
   toActivityEvent,
 } from "./activity-payload";
-import { CursorError, decodeCursor, encodeCursor, type Positions, principalHash } from "./cursor";
+import {
+  CursorError,
+  decodeCursor,
+  encodeCursor,
+  hasExactPositionKeys,
+  type Positions,
+  principalHash,
+} from "./cursor";
 import {
   ACTIVITY_MAX_PAGES_PER_CHECK,
   activityCallBudget,
@@ -69,6 +76,8 @@ import {
 export const ACTIVITY_EVENT = "backlog.activity";
 export const NOTIFICATION_EVENT = "backlog.notification";
 const NOTIFICATION_SOURCE = "notifications";
+/** activity(scope=project)の cursor の位置のキー: プロジェクト ID(正の整数の 10 進)。 */
+const PROJECT_ID_KEY = /^[1-9][0-9]*$/;
 
 export interface EventsDeps {
   spaceHost: string;
@@ -98,6 +107,7 @@ type EndReason =
   | "backlog_unauthorized"
   | "forbidden"
   | "order_violation"
+  | "start_failed"
   | "client_closed";
 
 interface StreamState {
@@ -301,19 +311,32 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     states.delete(subscriptionId);
   }
 
+  type CheckRun = () => Promise<{
+    cursor: string;
+    events: unknown[];
+    truncated: boolean;
+    advanced: boolean;
+    extra?: Record<string, unknown>;
+  }>;
+
   /** check の共通部分: 締め切り・429 の待ち・例外の丸め・診断ログ。 */
-  async function guarded(
-    state: StreamState,
-    cursor: string | null,
-    run: () => Promise<{
-      cursor: string;
-      events: unknown[];
-      truncated: boolean;
-      advanced: boolean;
-      extra?: Record<string, unknown>;
-    }>,
-  ) {
+  async function guarded(state: StreamState, cursor: string | null, run: CheckRun) {
     const start = !state.started;
+    try {
+      return await guardedCheck(state, start, cursor, run);
+    } catch (error) {
+      // 開始時(SSE の前)の失敗。理由を決めていなければ start_failed として終わりのログに出す(Carbon の指摘 6)。
+      if (start) state.endReason ??= "start_failed";
+      throw error;
+    }
+  }
+
+  async function guardedCheck(
+    state: StreamState,
+    start: boolean,
+    cursor: string | null,
+    run: CheckRun,
+  ) {
     const same = { events: [], cursor };
     if (state.ended) return same;
     if (now() >= state.deadline) {
@@ -409,6 +432,8 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       state.consecutive429++;
       state.nextAllowedAt =
         now() + rateLimitBackoffMs(state.consecutive429, deps.runtime.checkIntervalMs);
+      // 開始時の check の途中で締め切りを過ぎていたら、SSE を開かずに締め切りのエラーにする(Carbon の指摘 5)。
+      if (start && (state.expired || now() >= state.deadline)) throw fixed.deadline();
       if (start && cursor === null) throw fixed.rateLimited();
       // push は nextPollMs を見ないので、待ちの間は Backlog を呼ばずに同じ cursor を返す。stream は終わらせない。
       if (start) state.started = true;
@@ -470,13 +495,25 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     };
     // cursor の検証は Backlog を呼ぶ前に済ませる(不一致・壊れた値は invalidParams)。
     const positions = cursor === null ? null : decodeCursor(cursor, binding);
+    // 位置のキーは、プロジェクトの数だけの正の整数(プロジェクト ID)。解決(Backlog)の前に形と数を見る。
+    if (positions !== null) {
+      const keys = Object.keys(positions);
+      if (keys.length !== args.project_keys.length || !keys.every((k) => PROJECT_ID_KEY.test(k))) {
+        throw new CursorError("projects differ");
+      }
+    }
 
     state.projects ??= await resolveProjects(state.client, args.project_keys);
     const projects = state.projects;
-    if (positions !== null) {
-      const expected = projects.map((p) => String(p.id)).sort();
-      const actual = Object.keys(positions).sort();
-      if (expected.join(",") !== actual.join(",")) throw new CursorError("projects differ");
+    // 要素ごとに比べる(join(",") だと `{"10,11": n}` が通る。Carbon の指摘 1)。
+    if (
+      positions !== null &&
+      !hasExactPositionKeys(
+        positions,
+        projects.map((p) => String(p.id)),
+      )
+    ) {
+      throw new CursorError("projects differ");
     }
 
     const fetchFor =
@@ -552,7 +589,7 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     state.principal ??= await principal();
     const binding = { name: NOTIFICATION_EVENT, args: {}, principal: state.principal };
     const positions = cursor === null ? null : decodeCursor(cursor, binding);
-    if (positions !== null && Object.keys(positions).join(",") !== NOTIFICATION_SOURCE) {
+    if (positions !== null && !hasExactPositionKeys(positions, [NOTIFICATION_SOURCE])) {
       throw new CursorError("source differs");
     }
     // 取得だけ。既読化の API は呼ばない(GET は既読にしない前提。manual-verification で確かめる)。
