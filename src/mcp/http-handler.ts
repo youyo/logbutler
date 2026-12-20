@@ -10,7 +10,7 @@
  * 2. localhost 系か `*.workers.dev` のときだけ Host ヘッダーを検証する(403)
  * 3. Origin は localhost 系(と workers.dev の自ホスト)だけを許す(それ以外は自オリジンでも 403)
  * 4. OPTIONS は 200(Worker 全体では OAuthProvider が先に 204 で答えるので、ここには届かない)
- * 5. 例外は 500 の JSON-RPC Internal server error
+ * 5. 例外は 500 の JSON-RPC Internal server error。値を出さない診断ログ `mcp_handler_error` を 1 行出す
  * 6. ハンドラが返す応答には固定の CORS ヘッダー(`MCP_CORS_HEADERS`。agents の既定と同じ値)を付ける
  *
  * ステートレス: リクエストごとにハンドラと McpServer を作る。Durable Objects もセッションも使わない(ADR 0002)。
@@ -57,11 +57,35 @@ function internalErrorResponse(): Response {
   );
 }
 
+/**
+ * 例外の診断ログ。Workers Logs で障害を調べるための手がかりで、例外の種類(Error なら name、それ以外は typeof)だけを出す。
+ * message・stack・本文・URL のクエリは出さない(Backlog のトークンなどが混ざりうるため)。
+ */
+function logHandlerError(error: unknown): void {
+  console.error(
+    JSON.stringify({
+      event: "mcp_handler_error",
+      error_name: error instanceof Error ? error.name : typeof error,
+    }),
+  );
+}
+
 export function createMcpHandler(
   factory: McpServerFactory,
   options: { route: string },
 ): McpRouteHandler {
-  const sdkHandler = createSdkMcpHandler(factory);
+  // SDK は factory の例外を自分で 500 にして投げ直さないので、factory を包んでここで記録する。
+  // SDK が投げ直した場合に二重に記録しないよう、記録した例外を覚えておく。
+  const logged = new WeakSet<object>();
+  const sdkHandler = createSdkMcpHandler(async (ctx) => {
+    try {
+      return await factory(ctx);
+    } catch (error) {
+      logHandlerError(error);
+      if (typeof error === "object" && error !== null) logged.add(error);
+      throw error;
+    }
+  });
 
   return {
     async fetch(request, requestOptions) {
@@ -93,7 +117,10 @@ export function createMcpHandler(
 
       try {
         return withCors(await sdkHandler.fetch(request, requestOptions));
-      } catch {
+      } catch (error) {
+        if (!(typeof error === "object" && error !== null && logged.has(error))) {
+          logHandlerError(error);
+        }
         return withCors(internalErrorResponse());
       }
     },

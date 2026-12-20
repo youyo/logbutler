@@ -28,7 +28,7 @@ cto の決裁(2026-12-20)は、本番の変更を 3 段に分けた。
   2. localhost 系か `*.workers.dev` のときだけ Host ヘッダーを検証する(403)。
   3. Origin は localhost 系と、workers.dev の自ホストだけを許す(403)。
   4. OPTIONS は 200 を返す。
-  5. 例外は 500 の JSON-RPC Internal server error を返す。
+  5. 例外は 500 の JSON-RPC Internal server error を返す。応答は移行前のままにし、加えて診断ログ `{"event":"mcp_handler_error","error_name":...}` を 1 行出す。`error_name` は Error なら name、それ以外は typeof。message・stack・本文・URL のクエリなどの値は出さない。SDK は factory の例外を自分で 500 にするので、factory を包んで記録する。これはデプロイ直後の確認で Workers Logs から見るイベント名(runbook)。
   6. 応答に固定の CORS ヘッダー(`MCP_CORS_HEADERS`。agents の既定と同じ値)を付ける。
 
   検証には SDK が export する `hostHeaderValidationResponse` / `originValidationResponse` / `localhostAllowed*` を使う。

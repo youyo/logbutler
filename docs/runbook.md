@@ -169,7 +169,7 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 | 4 | `mise run verify:oauth -- "https://<domain>/mcp?toolsets=user&read_only=true"` | 成功し、ツールは 3 個(`user_me` `user_list` `user_get`)。クエリが `/mcp` まで届いている |
 | 5 | 既存のクライアント(Claude、Portal 経由の接続など) | 再認可なしに使い続けられる。トークンの期限が切れたあとも、更新して使える |
 | 6 | MCP クライアントで、読み取りツールを 1 つ(例 `logbutler_issue_list`、`logbutler_user_me`)と、書き込みツールを 1 つ(確認用の課題に限る。例 `logbutler_issue_comment_add`)呼ぶ | どちらも `isError` なし。書き込みは Backlog の画面でも確かめる |
-| 7 | Workers Logs(ダッシュボードの Workers & Pages → Logbutler → Logs、または `pnpm exec wrangler tail <Worker 名>`)を 1 時間以上(運用者が決めた期間)見る | デプロイ前と比べて、5xx・例外の率、応答時間、認証の失敗(401)が増えていない。`/mcp` の 403 が急に増えていない(Origin の検証。ADR 0021) |
+| 7 | Workers Logs(ダッシュボードの Workers & Pages → Logbutler → Logs、または `pnpm exec wrangler tail <Worker 名>`)を 1 時間以上(運用者が決めた期間)見る | デプロイ前と比べて、5xx・例外の率、応答時間、認証の失敗(401)が増えていない。`/mcp` の 403 が急に増えていない(Origin の検証。ADR 0021)。`{"event":"mcp_handler_error",...}`(`/mcp` のハンドラの例外。ADR 0021)が出ていない |
 
 **ロールバック**(下流リポジトリで行う)。`wrangler rollback` だけでは下流の `main` は戻らず、次の push で問題のある版が再びデプロイされる。必ず次の順にする。
 
@@ -246,6 +246,7 @@ Portal に登録するときの注意:
 | `{"event":"backlog_token","grant_type":"authorization_code"\|"refresh_token","expires_in":N,"refresh_token_rotated":true\|false}` | Backlog のトークン取得・更新。`expires_in` は Backlog が返した寿命(秒)。`refresh_token_rotated` は更新時だけ(リフレッシュトークンが変わったか) |
 | `{"event":"token_exchange","grant_type":...,"backlog_remaining_seconds":N,"needs_refresh":bool,"stale_marker":bool,"refreshed":bool,"access_token_changed":bool,"ttl_basis":"new_token"\|"backlog_remaining","access_token_ttl":N}` | MCP のトークン発行・更新のたびの判定(ADR 0014)。残り秒数は `props` 上の Backlog の期限まで(更新前)。`needs_refresh` は保存期限を過ぎている(残り 0 以下)。Backlog を更新するのは `needs_refresh` か `stale_marker` のときだけ。`access_token_changed` は Backlog を更新したときだけ(`false` なら Backlog が同じアクセストークンを返した)。`ttl_basis` は MCP の寿命の決め方: `new_token` は新しい期限 - 60 秒、`backlog_remaining` は Backlog の残り + 5 秒(上限 1800・下限 60)。期限内に `access_token_ttl` が小さくなるのは想定どおり(次の更新を失効直後に来させる) |
 | `{"event":"backlog_unauthorized","backlog_remaining_seconds":N,"stale_marked":bool}` | `/mcp` で Backlog が 401。残り秒数が正なら保存期限より前に失効している(ADR 0001 の未検証 5)。`stale_marked` は次の更新で Backlog を更新させる印を置けたか |
+| `{"event":"mcp_handler_error","error_name":"<例外名>"}` | `/mcp` のハンドラで想定外の例外(応答は 500 の JSON-RPC)。値(message など)は出さない。ADR 0021 |
 | `{"event":"backlog_stale_read_failed"}` / `{"event":"backlog_stale_clear_failed"}` | 印(KV)の読み取り・削除の失敗。更新は期限による判定で続く |
 | `{"event":"upload_storage_failed","error":"<例外名>"}` | 添付アップロードの R2(`UPLOAD_BUCKET`)の想定外の失敗(ADR 0018)。PUT は 503、ツールは `generic_error`(`retryable: true`)。例外の文面は upload_id を含みうるので出さない |
 
