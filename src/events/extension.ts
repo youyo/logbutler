@@ -474,6 +474,7 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       return { cursor: encodeCursor(binding, next), events: [], truncated: false, advanced: true };
     }
 
+    const allowed = args.type_ids === null ? null : new Set(args.type_ids);
     const events = [];
     let truncated = false;
     let advanced = false;
@@ -484,6 +485,8 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
         pageSize: EVENTS_PAGE_SIZE,
       });
       for (const activity of scan.items) {
+        // Backlog が activityTypeId[] で絞らずに返しても、絞り込みの外の種類は配らない(位置は進める)。
+        if (allowed !== null && !allowed.has(activity.type)) continue;
         events.push(toActivityEvent(activity, project, deps.spaceHost));
       }
       next[String(project.id)] = scan.position;

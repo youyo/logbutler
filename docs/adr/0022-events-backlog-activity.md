@@ -223,6 +223,8 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - payload の形に合わない値(Backlog の応答の想定外の形)は、SDK が黙って捨てる。出せる項目は、形を検証したものだけ。
 - stream の止まるまでの時間: ロールバックの反映 + 最大 15 分。稼働中の stream をすぐに止めるには、grant の削除に加えて Backlog 側の連携解除が要る(runbook 5-4)。
 - `argument_error` は、Events の上では invalidParams(-32602)に `data.code = "argument_error"` を付けて返す。スキーマで弾く値(`scope=space` など)は SDK の -32602 のままで、`data.code` は付かない。
+- `backlog.activity` で `categories` も `activity_type_ids` も指定しなければ、選べない種類(type 17 と未知の type)も `category: "other"` で届く。指定したときは Backlog に `activityTypeId[]` を渡し、Backlog が絞らずに返しても、外の種類は配らない(位置は進める)。
+- POST の応答を読み切る apiHandler の読み取りの期限・上限(上の追記で段 3 に回した、旧版レーンのバッチ + `notifications/cancelled` で待ち続ける既知の残り)は、**この PR でも扱っていない**。この PR が読み切らずに流すのは、`events=true` で本文が単独の `events/stream` の要求の SSE だけ。JSON-RPC のバッチは、2026-07-28 レーンでは SDK が 400 / -32600 で拒否し、旧版レーンには Events が無い(-32601)ので、開く前の検査を迂回して `events/stream` に届く経路は無い(E2E で固定)。
 
 ### 未検証の前提(追加。manual-verification の V28〜V32)
 - V28 認可マトリクス(既存の P3 の次に見る。プロジェクトから外れたあとの `/notifications` を含む)
@@ -232,7 +234,15 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - V32 Portal が `subscriptions/listen` を呼ぶか。呼ぶなら、待ち続けずに接続を続けるか
 
 ### 独立レビュー(第 4 報の案。決裁とは別の意見)と採否
-- 判定: Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル。読み取りだけ許可)は、どちらも条件付きの賛成。Sol の個別の指摘は、この追記に転記していない(lead が決裁の上申に反映済み)。
+- 判定: Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル。読み取りだけ許可)は、どちらも条件付きの賛成。
+- Sol の指摘(第 4 報の上申に添付したもの)の採否:
+  - space モードのゲートは、全員への有効化の前では遅い。本番で初めて許す前に置く → 採用(段 3a は `scope=project` だけ。space は別 PR)。ただし Sol の案 2(サーバー側の許可フラグ)は ADR 0008 と衝突するので採らない(PR の分割をコード上のゲートにした)
+  - 認可マトリクスを、権限の変更後と再接続にも広げる。漏れたら稼働中の stream も止められること → 採用(V28 にプロジェクトから外れたあとの `/notifications`。即時の停止は runbook 5-4 の連携解除。参加の解除やロールの変更のあとは、配信中の 403/404 で購読を終える)
+  - 「全部の更新」は保証できない。覆う範囲の表とベストエフォートを明記 → 採用(README の Events の節)
+  - notifications の ID が増えるとは限らない → 採用(並びを仮定しない走査。V30)
+  - 「既読化しない」は仮説 → 採用(V29 を notification のマージの条件にした)
+  - payload は両方とも許可リスト → 採用
+  - 例外(2.6.0)の検証の指摘 → 段 2(#14)と上の追記で扱った
 - Carbon の指摘(Events とステートレス)の採否は次のとおり。すべて採った。条件を変える 4 点(最大寿命 15 分、notification は閉じずに読み飛ばす、同時 stream 数は制限しない、listen のハングを塞ぐ)は、cto が追補 1 で承認した。
   - 1-1 `space` はコード上のゲート(別 PR)にする → 採用(段 3a は `scope: "project"` だけ)
   - 1-2 ページ上限で位置を進めないとライブロック → 採用(位置を最新へ進め、`truncated`)
