@@ -1,11 +1,11 @@
 import type { OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
-import { createMcpHandler } from "agents/mcp/server";
 import { grantRefFromAccessToken, markBacklogStale } from "../auth/backlog-stale";
 import type { GrantProps } from "../auth/props";
 import { createBacklogClient } from "../backlog/client";
 import type { Env } from "../env";
 import { QueryError } from "../errors";
 import { baseUrl, MCP_PATH, protectedResourceMetadataUrl } from "../urls";
+import { createMcpHandler } from "./http-handler";
 import { parseToolConfig } from "./registry";
 import { callMcpHandler } from "./request-body";
 import { createMcpServer } from "./server";

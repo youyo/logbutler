@@ -13,7 +13,7 @@ Go 製の Backlog CLI [logvalet](https://github.com/youyo/logvalet) が持つ Re
 
 - Cloudflare Workers + KV + Hono。Durable Objects は使わない
 - Worker 自身が OAuth 2.1 認可サーバー(`@cloudflare/workers-oauth-provider`)になり、上流の IdP は Backlog OAuth 2.0
-- MCP は `agents` の `createMcpHandler` によるステートレス実装(`@modelcontextprotocol/server` v2)。MCP 2026-07-28 と旧版の両方に対応
+- MCP は `@modelcontextprotocol/server` v2 の `createMcpHandler` によるステートレス実装(ADR 0021。以前は `agents` 経由)。MCP 2026-07-28 と旧版の両方に対応
 - 1 デプロイ = 1 Backlog スペース(`BACKLOG_SPACE_HOST`)
 
 ```

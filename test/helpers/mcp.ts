@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { createMcpHandler } from "agents/mcp/server";
 import { expect } from "vitest";
 import type { BacklogClient } from "../../src/backlog/client";
 import type { BacklogUser } from "../../src/backlog/types";
+import { createMcpHandler } from "../../src/mcp/http-handler";
 import { callMcpHandler } from "../../src/mcp/request-body";
 import type { RpcResponse } from "./oauth-flow";
 

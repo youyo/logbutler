@@ -1,15 +1,14 @@
 /**
  * MCP の POST 本文の読み取り。
  *
- * agents の `createMcpHandler`（stateless）は 2025 年版プロトコルかどうかを `isLegacyRequest` で判定するが、
- * そこへ `maxRequestBodySize` を渡さない。そのため本文が 4 MiB（SDK の既定）を超えると、設定を変えても
- * 「プロトコルバージョンが読めない」400 になる。4 MiB のファイルを base64 にして JSON に入れると約 5.6 MB なので、
- * issue_attachment_upload が上限ちょうどのファイルを受け取れない。
+ * SDK の `createMcpHandler` は本文を自分で読むときに `maxRequestBodySize`（既定 4 MiB）で打ち切り、超えると 413 にする。
+ * 4 MiB のファイルを base64 にして JSON に入れると約 5.6 MB なので、issue_attachment_upload が上限ちょうどのファイルを
+ * 受け取れない。（移行前の agents の `createMcpHandler` は、この上限を SDK に渡す口を持たなかった。ADR 0021）
  *
- * ここで自前で本文を読み（上限は 8 MiB）、パース済みの本文を `parsedBody` として渡す。
- * `parsedBody` を渡すと SDK は本文を読み直さず、サイズ上限も適用しない。
+ * ここで自前で本文を読み（上限は 8 MiB。超えたら Logbutler の 413 の本文で返す）、パース済みの本文を `parsedBody` として渡す。
+ * `parsedBody` を渡すと SDK は本文を読み直さず、サイズ上限も適用しない。壊れた JSON は SDK に任せる（従来どおり 4 MiB の上限）。
  */
-import type { StatelessMcpHandler } from "agents/mcp/server";
+import type { McpRouteHandler } from "./http-handler";
 
 /** base64 + JSON のオーバーヘッドを見込んだ、MCP の POST 本文の上限。 */
 export const MAX_MCP_REQUEST_BODY_BYTES = 8 * 1024 * 1024;
@@ -21,7 +20,7 @@ const tooLarge = () =>
   });
 
 export async function callMcpHandler(
-  handler: StatelessMcpHandler,
+  handler: McpRouteHandler,
   request: Request,
 ): Promise<Response> {
   if (request.method !== "POST" || request.body === null) return handler.fetch(request);

@@ -2,8 +2,9 @@
  * `/mcp` のハンドラ単体の振る舞い(ADR 0021)。Worker 全体を通すと OAuthProvider が先に答えて見えない分
  * (ハンドラ自身の OPTIONS、factory の例外、workers.dev の Host 検証)をここで固定する。
  */
-import { createMcpHandler } from "agents/mcp/server";
+
 import { describe, expect, it } from "vitest";
+import { createMcpHandler } from "../../src/mcp/http-handler";
 import { createMcpServer } from "../../src/mcp/server";
 import { fakeClient } from "../helpers/mcp";
 

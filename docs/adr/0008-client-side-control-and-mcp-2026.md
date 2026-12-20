@@ -60,6 +60,7 @@ M05A までは、ツールの公開範囲(toolset・読み取り専用)と「今
 `request-body.ts` は本文を自前で読み、パース済みの本文を `parsedBody` として SDK に渡す。ヘッダーと本文の突き合わせは SDK
 (`@modelcontextprotocol/server` の HTTP 入口)が `parsedBody` を使って行うので、迂回していない。agents の `createMcpHandler` は
 モダンな要求を SDK にそのまま渡し、旧版の要求だけを互換用ハンドラに回す。ライブラリへの追加検証は不要だった。
+(ADR 0021 で、ハンドラは `@modelcontextprotocol/server` 自身の `createMcpHandler` に移した。両レーンとも SDK が処理し、本文の受け渡しは変わらない。)
 確認方法: `request-body.ts` に「ヘッダーを本文の値で上書きする」変異を入れると、不一致の E2E 4 件が落ちる(元に戻すと通る)。
 
 ### DCR の `application_type`
