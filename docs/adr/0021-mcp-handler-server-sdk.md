@@ -117,3 +117,11 @@ cto の決裁(2026-12-20)は、本番の変更を 3 段に分けた。
 ## 未検証の前提
 
 1. 本番のクライアント(Portal、Claude など)は、Origin を付けないか localhost の Origin で `/mcp` を呼ぶ。今の 403 の挙動で問題が出ていない以上、前後で同じなら影響はない。デプロイ直後の確認(runbook)で、ツール一覧の取得と呼び出しが通ることを見る。
+
+## 追記(2026-12-21): 段 2 の結果
+
+- `agents`・`@modelcontextprotocol/client`・`@modelcontextprotocol/sdk` を依存から外した。src・test・scripts からの import は無い(grep で確認)。client と sdk は agents の peer 依存を満たすためだけに入れていた(ADR 0003)。lockfile は 150 パッケージの削除だけで、追加・更新はない。外した時点で `mise run test` / `mise run lint` / `mise run deploy:check` が通り、バンドルの大きさも変わらない(2006.92 KiB / gzip 392.24 KiB)。
+- そのうえで server を 2.6.0 に上げた(2 週間ルールの例外。ADR 0022 の 2026-12-21 の追記)。上の「移行の前後比較」の表のうち、変わったのは「認証済みの GET / DELETE / PUT」の 405 に `Allow: POST` が付くことだけ(server 2.4.0 の CHANGELOG、PR #3002)。
+- 2.6.0 の `createMcpHandler` も Origin / Host の検証と CORS を持たない。`http-handler.ts` の再現はそのまま要る。
+- 帰結の「`agents` は package.json に残る」は解消した。CLAUDE.md・AGENTS.md の「API の確認」から `node_modules/agents/docs/` を外した。
+- `pnpm-workspace.yaml` の `allowBuilds` にある `core-js-pure: false` は agents の依存ツリー(`@babel/runtime-corejs3`)由来で、今は入らない。設定の変更は段 2 の範囲外なので残した。

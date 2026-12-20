@@ -115,3 +115,42 @@ Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontex
   - 停止時間の上限を具体的な値で決める
   - 実際の Events 経路で、Portal・DLP・認可・寿命を確かめることを全員への有効化の必須ゲートにする
   - これらは本 ADR の「受け入れた危険」と、runbook の有効化の手順に入れた
+
+## 追記(2026-12-21): 段 2 で server 2.6.0 を入れた(2 週間ルールの例外)
+
+本文の「進め方」の段 2 にある「2.6.0 の公開日から 2 週間後に固定する(2 週間ルールの例外は作らない)」は、**利用者の決定で上書きした**。本文は書き換えず、ここに記録する。
+
+### 例外の範囲と責任
+- 範囲: `@modelcontextprotocol/server` 2.6.0 と、それが完全一致で引く `@modelcontextprotocol/core` 2.6.0 **だけ**(2026-12-17 公開。導入時は公開 4 日)。この PR ではほかの依存を上げていない。以後の版は通常どおり 2 週間待つ。1 回限りで、前例にしない(CLAUDE.md の依存の規約に 1 行足した)。
+- 新しく入る推移的依存は `@opentelemetry/api` 1.9.1 だけ(2026-03-25 公開。2 週間ルールを満たすので例外の対象外)。
+- 責任者: 利用者(セキュリティの例外)。技術決裁: cto の第 4 報(例外は server と core の 2.6.0 だけ)。
+- 見直しの期限: **2026-12-31**。GitHub の security advisories(modelcontextprotocol/typescript-sdk)と npm の deprecated、後続版(2.6.x)を確認する。
+- 期限の前でも 2.6.0 に影響する advisory が出たら、段 1 の版(server / core 2.3.1)へ戻す。段 2 の PR の「server 2.6.0 への更新」のコミットを revert して再デプロイする(`agents` の除去は戻さなくてよい)。デプロイ後の確認とロールバックは `docs/runbook.md` の「全ツールの経路が変わるデプロイの直後の確認とロールバック」。
+
+### 導入時の確認(証拠)
+- `npm audit signatures`(scratch の空ディレクトリで server 2.6.0 だけを入れて実行): 4 packages(server・core・`@opentelemetry/api`・zod)の registry signatures と attestations がすべて verified。
+- provenance: server・core とも SLSA provenance v1。repository は `https://github.com/modelcontextprotocol/typescript-sdk`、workflow は `.github/workflows/release.yml`(`refs/heads/main`)。
+- integrity(pnpm-lock.yaml と npm registry で一致):
+  - server 2.6.0: `sha512-pNAHpwuJ7EhB70XxG3EQOiRSe7/LMA70OaHzK38xnoUaSl/tVxTlqE2OR3fHDcwJsPyS6wNqLMlT4pvWiG7iFg==`
+  - core 2.6.0: `sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==`
+- lockfile の差分(origin/main との比較): 追加は server 2.6.0・core 2.6.0・`@opentelemetry/api` 1.9.1。削除は server 2.3.1・core 2.3.1 と、`agents`・`@modelcontextprotocol/client`・`@modelcontextprotocol/sdk` とその推移的依存(計 152)。ほかのパッケージの版は動いていない。`vitest` と `@cloudflare/vitest-plugin` の解決キーに `(@opentelemetry/api@1.9.1)` が付いた(optional peer の解決で、版は同じ)。
+- バンドル(`mise run deploy:check`): 2006.92 KiB / gzip 392.24 KiB → 2082.05 KiB / gzip 406.45 KiB。`@opentelemetry/api` がトレースを切っていても入る(SDK の issue #3388)。Workers の上限から遠い。
+- `test/snapshots/tools_list.json` は変わらない。
+
+### 文書化された挙動の変更と、変えたテスト
+出典は server の CHANGELOG(2.4.0 / 2.5.0 / 2.6.0)。
+
+| 変更 | 出典 | テスト |
+|---|---|---|
+| 非 POST への 405 に `Allow: POST` が付く | 2.4.0、PR #3002 | `test/e2e/mcp-http-surface.test.ts` の GET / DELETE / PUT の 3 件で、期待値に `allow: "POST"` を足した(既存テストの変更はこれだけ) |
+| 2026-07-28 の `events/poll` `events/stream` `events/subscribe` `events/unsubscribe` で `Mcp-Name` が必須(無い・`params.name` と違えば 400 / -32020)。Events を提供していなくても要求する | 2.6.0、PR #3209 | `test/e2e/mcp-2026.test.ts` に追加(2.3.1 では 404 / -32601 で落ちることを確認)。Mcp-Name つきなら 404 / -32601 のまま |
+| spec のメソッドの params がスキーマに合わなければ -32603 ではなく -32602 | 2.6.0、PR #2492 | `test/e2e/mcp-2026.test.ts` に追加(`tools/list` の `cursor` が数値。2.3.1 では -32603 で落ちることを確認) |
+
+テストは変えていないが、Logbutler には当たらない、または差の出ない変更:
+- Host / Origin の照合が大文字小文字を無視する(2.6.0、PR #3320): `http-handler.ts` が渡すホスト名は `URL` の hostname と localhost の一覧で、もともと小文字。差は出ない
+- `MissingRequiredClientCapabilityError` が -32021 になる(2.6.0、PR #3202)、`x-mcp-header` の検査(2.4.0 / 2.5.0、PR #2762・#2960・#3167)、`EventStore` の stream ID(2.6.0、PR #3365)、`structuredContent` だけの結果へのテキストの追加(2.5.0、PR #3153)、`outputSchema` の `$ref`(2.4.0、PR #3081)、`requestState`(2.6.0、PR #3351): src で使っていない(grep で確認)
+- Ajv の fast-uri の更新(2.4.0 / 2.5.0): ツールの JSON Schema は変わらず、`tools_list.json` のスナップショットも不変
+- `createMcpHandler` は 2.6.0 でも Origin / Host の検証と CORS を持たない(ADR 0021 の再審議条件には当たらない)
+
+### 本 PR に入れない既知の不具合
+- 2026-07-28 の `subscriptions/listen` に SDK が終わらない SSE を返し、apiHandler が POST の応答を読み切ろうとして待ち続ける。McpServer が `tools.listChanged: true` を広告しているため。server 2.3.1 でも再現する(段 1 からの既存の不具合)ので、cto の決裁どおり段 2 には入れず、別の PR(`fix/mcp-subscriptions-listen`)で listChanged を広告しない形で直す。
