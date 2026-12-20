@@ -145,6 +145,40 @@ describe("E2E 12-1c: subscriptions/listen を受けても要求が待ち続け�
     expect(calls).toHaveLength(0);
   });
 
+  it("SubscriptionFilter の全種類を求めても、5 秒以内に返り、受け付ける種類は空", async () => {
+    const { token, calls } = await loggedIn();
+    const text = await withinFiveSeconds(
+      modernRequest(token, "subscriptions/listen", {
+        notifications: {
+          toolsListChanged: true,
+          promptsListChanged: true,
+          resourcesListChanged: true,
+          resourceSubscriptions: ["skill://x"],
+        },
+      }).then(async (res) => {
+        expect(res.status).toBe(200);
+        return res.text();
+      }),
+    );
+    expect(text).toContain('"notifications":{}');
+    expect(text).toContain('"id":1,"result":{"resultType":"complete"');
+    expect(calls).toHaveLength(0);
+  });
+
+  it("旧版の initialize も tools.listChanged を広告しない", async () => {
+    const { token } = await loggedIn();
+    const res = await mcpRequest(token, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "legacy-e2e", version: "0.0.0" },
+    });
+    const rpc = await readRpc(res);
+    const capabilities = (rpc.result as { capabilities?: { tools?: { listChanged?: boolean } } })
+      ?.capabilities;
+    expect(capabilities?.tools).toBeDefined();
+    expect(capabilities?.tools?.listChanged).not.toBe(true);
+  });
+
   it("server/discover は tools.listChanged を広告しない", async () => {
     const { token } = await loggedIn();
     const rpc = await readRpc(await modernRequest(token, "server/discover"));

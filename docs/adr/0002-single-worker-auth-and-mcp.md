@@ -48,4 +48,5 @@ ADR 0001 と共通(Backlog のリフレッシュトークンのローテーシ�
 - 決定(cto の決裁、第 4 報の追補): `createMcpServer` で `capabilities: { tools: { listChanged: false } }` を渡し、一覧の変更を広告しない。SDK は購読を受け付けた通知の種類を広告と突き合わせて絞るので、受け付ける種類が空になり、acknowledged の通知と購読の終わりの結果をすぐに返して SSE を閉じる。
 - 理由: ツールの一覧は URL クエリ(`toolsets` / `read_only`)と binding で要求ごとに決まり、接続中に変わらない。ステートレスで変更の通知を送る手段もない。`subscriptions/listen` をハンドラの手前で -32601 にする案は採らなかった。
 - 帰結: `server/discover` と旧版の `initialize` の capabilities で `tools.listChanged` が `false` になる。`tools/list` の中身(`test/snapshots/tools_list.json`)は変わらない。
-- テスト: `test/e2e/mcp-2026.test.ts`(`subscriptions/listen` の応答が 5 秒以内に返り本文を読み切れること、`server/discover` が `listChanged` を広告しないこと)と `test/unit/mcp-handler.test.ts`。どちらも修正前に落ちることを確かめた。
+- 根拠: SDK の `honoredSubset` は、広告が `true` の種類だけを受け付ける。Logbutler は prompts・resources を広告しないので、どの filter でも受け付ける種類は空になり、空なら購読をすぐに閉じる(server 2.3.1 は `dist/mcp-DIH4cS6P.mjs` の 160〜168 行と 288 行、2.6.0 は `dist/listenRouter-CksYYEMh.mjs` の 91〜99 行と 231 行)。
+- テスト: `test/e2e/mcp-2026.test.ts` の「E2E 12-1c」(`subscriptions/listen` の応答が 5 秒以内に返り本文を読み切れること。SubscriptionFilter の全種類を求めた場合も同じ。`server/discover` と旧版の `initialize` が `listChanged` を広告しないこと)と `test/unit/mcp-handler.test.ts`。どれも修正前に落ちることを確かめた。
