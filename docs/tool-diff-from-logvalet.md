@@ -100,6 +100,7 @@ M04 で移植した書き込み・破壊的ツール 14 個と `project_conventi
 | `activity_stats` | ページ数の上限なし。未知の `scope` は space 扱い。project で `project_key` なし、user で `user_id` なしはそのまま API を呼んで失敗 | 10 ページが上限(`activities_truncated` と `truncated`)。未知の scope・必須キーの欠落は `argument_error`(Backlog を呼ばない)。`user_id` の `"me"` は GetMyself で解決 | 計画書。`tools-analysis-activity-stats.test.ts` |
 | `activity_stats` | `by_date` / `by_hour` / `peak_day_of_week` は UTC で集計 | `timezone` 引数(省略時 Asia/Tokyo)で集計。`by_type` `by_actor` `by_date` はキー昇順 | 日付の解釈はタイムゾーン基準という方針の一貫性。UTC で見たいときは `timezone: "UTC"`。`tools-analysis-activity-stats.test.ts` の集計 |
 | 全般 | activity type 名の表が analysis と digest の 2 か所 | `src/analysis/activity-types.ts` の 1 か所 | 重複の排除 |
+| 全般 | activity type 21 を `pr_merged`、22 以降を `unknown_N` と呼ぶ | 21 は公式どおり `pr_deleted`、22〜26・34〜51 も公式の名前(27〜33 は公式にないので `unknown_N`) | Backlog 公式の type 一覧に合わせた修正。ADR 0006。`analysis-activity-types.test.ts` |
 
 ## M05B: digest 系 6 個 + user_activity
 

@@ -150,6 +150,12 @@ logvalet の blocker と同じ)。
 
 `src/analysis/activity-types.ts` の 1 か所(logvalet は analysis と digest の 2 か所に重複)。timeline の 1 / 2 / 14 もここから引く。
 
+**logvalet 互換からの逸脱(2026-12-20 追記)**: 正本は Backlog 公式の Get Recent Updates の type(1〜26、34〜51。27〜33 は公式に存在しないので `unknown_<番号>` のまま)。
+logvalet は 21 を `pr_merged` としていたが、公式では 21 は Pull Request Deleted なので `pr_deleted` に直した(誤った名前を互換のために残さない)。
+22 以降(マイルストーン・プロジェクトグループ・ステータス削除・ドキュメント・関連課題など)も公式の名前に沿って追加した(logvalet では `unknown_N`)。
+名前は既存の 1〜20 の付け方(snake_case、Pull Request は `pr_`、Git Repository は `git_`)にそろえた。`by_type` のキーに出る名前が変わる(21 と 22〜51)。
+`SERVER_VERSION` は据え置く。
+
 ## 帰結
 
 有料プランの subrequest 上限と未公開 API(`relatedIssues`)の実機確認は [docs/manual-verification.md](../manual-verification.md) の V13・V09。
