@@ -73,6 +73,9 @@ function fakeBacklog() {
     /** 次の activities 取得で返す応答(先頭から 1 つずつ使う)。 */
     activityOverrides: [] as (() => Response)[],
     projectStatus: 200,
+    /** 2 つめのプロジェクト(PROJ2、id 11)のアクティビティと、次の取得で返す応答。 */
+    activities2: [] as FakeActivity[],
+    activity2Overrides: [] as (() => Response)[],
   };
   const listed = <T extends { id: number }>(items: T[], call: RecordedCall, desc = true): T[] => {
     const q = new URL(call.url).searchParams;
@@ -91,6 +94,13 @@ function fakeBacklog() {
       const override = s.activityOverrides.shift();
       if (override) return override();
       return jsonResponse(listed(s.activities, call));
+    },
+    [`GET ${API}/projects/PROJ2`]: () =>
+      jsonResponse({ id: 11, projectKey: "PROJ2", name: "SECRET PROJECT NAME 2" }),
+    [`GET ${API}/projects/11/activities`]: (call: RecordedCall) => {
+      const override = s.activity2Overrides.shift();
+      if (override) return override();
+      return jsonResponse(listed(s.activities2, call));
     },
     [`GET ${API}/notifications`]: (call: RecordedCall) =>
       jsonResponse(listed(s.notifications, call, false)),
@@ -1174,6 +1184,29 @@ describe("E2E: backlog.activity の scope=space(段 3b)", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("space の cursor は位置のキーが 1 つで、決めた取得元のときだけ受け付ける(Backlog を呼ばない。Carbon の指摘 1)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(1));
+    mockOutboundFetch(handlers);
+    const first = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+    vi.restoreAllMocks();
+    const { calls } = mockOutboundFetch(handlers);
+    const cursor = active.params.cursor as string;
+    const json = JSON.parse(atob(cursor.replace(/-/g, "+").replace(/_/g, "/")));
+    for (const p of [{ "space,x": 1 }, { space: 1, x: 1 }, { x: 1 }, { "10": 1 }]) {
+      const forged = btoa(JSON.stringify({ ...json, p }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      const res = await stream(token, "backlog.activity", { scope: "space" }, { cursor: forged });
+      expect((await readRpc(res)).error?.code).toBe(-32602);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
   it("cursor を付けて再接続すると、位置より後ろを届ける", async () => {
     const token = await login();
     const { s, handlers } = fakeBacklog();
@@ -1266,5 +1299,123 @@ describe("E2E: backlog.activity の scope=space(段 3b)", () => {
     const res = await stream(token, "backlog.activity", { scope: "space" });
     expect(res.headers.get("content-type")).toContain("application/json");
     expect((await readRpc(res)).error?.code).toBe(-32024);
+  });
+});
+
+describe("E2E: 複数プロジェクトの位置と cursor の位置のキー(Carbon の指摘 1・6)", () => {
+  const TWO = { scope: "project", project_keys: ["PROJ", "PROJ2"] };
+  const projectCalls = (calls: RecordedCall[]) =>
+    calls.filter((c) => /\/projects\/1[01]\/activities/.test(c.url));
+
+  /** cursor の位置(p)だけを書き換える(署名なしの cursor。束縛はそのまま)。 */
+  const withPositions = (cursor: string, p: unknown) => {
+    const json = JSON.parse(atob(cursor.replace(/-/g, "+").replace(/_/g, "/")));
+    return btoa(JSON.stringify({ ...json, p }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  };
+
+  it("2 つのプロジェクトの位置がそれぞれ進み、片方の取得が失敗した check では位置を進めず、次の check で両方を 1 回ずつ届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    s.activities2.push(issueUpdated(500));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", TWO));
+    await sub.until(isActive);
+    s.activities.push(issueUpdated(101));
+    s.activities2.push(issueUpdated(501));
+    const first = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 501);
+    expect(first.filter(isEvent).map((m) => m.params.eventId)).toEqual([
+      "example.backlog.com:activity:10:101",
+      "example.backlog.com:activity:11:501",
+    ]);
+    // PROJ は取れて PROJ2 が 503 の check は、どちらの位置も進めない(PROJ の 102 もこの check では配らない)
+    s.activities.push(issueUpdated(102));
+    s.activities2.push(issueUpdated(502));
+    s.activity2Overrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 503));
+    const failed = await sub.until(isEventsError);
+    expect(failed.filter(isEvent)).toHaveLength(0);
+    const next = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 502);
+    expect(next.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([102, 502]);
+    expect(next.some(isTerminated)).toBe(false);
+  });
+
+  it.each([
+    ["カンマ入りの 1 つのキー", { "10,11": 100 }],
+    ["キーが足りない", { "10": 100 }],
+    ["キーが多い", { "10": 100, "11": 100, "12": 100 }],
+    ["数字でないキー", { "10": 100, toString: 100 }],
+  ])(
+    "位置のキーが購読と合わない cursor(%s)は、Backlog を呼ぶ前に invalidParams",
+    async (_label, p) => {
+      const token = await login();
+      const { s, handlers } = fakeBacklog();
+      s.activities.push(issueUpdated(100));
+      mockOutboundFetch(handlers);
+      const first = sse(await stream(token, "backlog.activity", TWO));
+      const [active] = await first.until(isActive);
+      await first.cancel();
+      vi.restoreAllMocks();
+
+      const { calls } = mockOutboundFetch(handlers);
+      const res = await stream(token, "backlog.activity", TWO, {
+        cursor: withPositions(active.params.cursor as string, p),
+      });
+      expect(res.headers.get("content-type")).toContain("application/json");
+      expect((await readRpc(res)).error?.code).toBe(-32602);
+      expect(calls).toHaveLength(0);
+      expect(projectCalls(calls)).toHaveLength(0);
+    },
+  );
+
+  it("notification の cursor は位置のキーが 1 つで、決めた取得元のときだけ受け付ける", async () => {
+    const token = await login();
+    const { handlers } = fakeBacklog();
+    mockOutboundFetch(handlers);
+    const first = sse(await stream(token, "backlog.notification", {}));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+    vi.restoreAllMocks();
+    const { calls } = mockOutboundFetch(handlers);
+    const key = Object.keys(
+      JSON.parse(atob((active.params.cursor as string).replace(/-/g, "+").replace(/_/g, "/"))).p,
+    )[0] as string;
+    for (const p of [{ [`${key},x`]: 1 }, { [key]: 1, x: 1 }, { x: 1 }]) {
+      const res = await stream(
+        token,
+        "backlog.notification",
+        {},
+        {
+          cursor: withPositions(active.params.cursor as string, p),
+        },
+      );
+      expect((await readRpc(res)).error?.code).toBe(-32602);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("開始時に失敗した stream の終了理由は start_failed(client_closed にしない)", async () => {
+    const logged: string[] = [];
+    const capture = (...args: unknown[]) => {
+      logged.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    };
+    const token = await login();
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation(capture);
+    }
+    const { s, handlers } = fakeBacklog();
+    s.activityOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 503));
+    mockOutboundFetch(handlers);
+    const res = await stream(token, "backlog.activity", ACTIVITY_ARGS);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    await readRpc(res);
+    await vi.waitUntil(() => logged.some((l) => l.includes("events_stream_end")), {
+      timeout: 2_000,
+      interval: 10,
+    });
+    const end = logged.find((l) => l.includes("events_stream_end")) as string;
+    expect(end).toContain('"reason":"start_failed"');
   });
 });

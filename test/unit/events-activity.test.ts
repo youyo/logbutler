@@ -5,6 +5,7 @@ import {
   EventArgumentError,
   normalizeActivityArgs,
   OFFICIAL_ACTIVITY_TYPE_IDS,
+  PROJECT_KEY_PATTERN,
 } from "../../src/events/activity-filter";
 import {
   activityPayloadSchema,
@@ -297,6 +298,26 @@ describe("scope=space の項目の振り分け(PR #18 のレビュー)", () => {
     expect(result.invalidProject).toBe(0);
   });
 
+  it("数字・_ で始まるプロジェクトキー(2026_DEV)のアクティビティも配り、invalid_project に数えない(Carbon の指摘 2)", () => {
+    const result = spaceActivityEvents(
+      [
+        { id: 650, type: 2, content: { key_id: 4 }, project: { id: 12, projectKey: "2026_DEV" } },
+        { id: 651, type: 5, content: { id: 9 }, project: { id: 13, projectKey: "_SANDBOX" } },
+      ],
+      null,
+      HOST,
+    );
+    expect(result.events.map((e) => e.eventId)).toEqual([
+      `${HOST}:activity:12:650`,
+      `${HOST}:activity:13:651`,
+    ]);
+    expect(result.events[0]?.data).toMatchObject({
+      project_key: "2026_DEV",
+      issue_key: "2026_DEV-4",
+    });
+    expect(result.invalidProject).toBe(0);
+  });
+
   it("同じアクティビティを scope=project と scope=space で取ったとき、eventId と payload が一致する", () => {
     const activity = {
       id: 640,
@@ -311,6 +332,54 @@ describe("scope=space の項目の振り分け(PR #18 のレビュー)", () => {
     const viaSpace = spaceActivityEvents([activity], null, HOST).events;
     expect(viaSpace).toEqual([viaProject]);
     expect(viaProject.eventId).toBe(`${HOST}:activity:10:640`);
+  });
+});
+
+describe("プロジェクトキーの形(Carbon の指摘 2。先頭の制限は無く、文字の許可リストは保つ)", () => {
+  it.each(["PROJ", "2026_DEV", "01_OPS", "_SANDBOX", "A", "9"])("%s は通る", (key) => {
+    expect(PROJECT_KEY_PATTERN.test(key)).toBe(true);
+    expect(normalizeActivityArgs({ scope: "project", project_keys: [key] }).project_keys).toEqual([
+      key,
+    ]);
+  });
+
+  it.each([
+    "",
+    "PR/OJ",
+    "PROJ?x",
+    "PROJ#1",
+    "PR.OJ",
+    "..",
+    "PROJ%2F",
+    "PROJ-1",
+    "PR OJ",
+    "proj",
+    "ＰＲＯＪ",
+  ])("%j は許可リストの外なので通らない(URL と eventId にエスケープなしで入るため)", (key) => {
+    expect(PROJECT_KEY_PATTERN.test(key)).toBe(false);
+  });
+
+  it.each(["PR/OJ", "PROJ?x", "PROJ#1", "PR.OJ", "PROJ%2F", "PROJ-1"])(
+    "%j の project_keys は argument_error",
+    (key) => {
+      expect(() => normalizeActivityArgs({ scope: "project", project_keys: [key] })).toThrow(
+        EventArgumentError,
+      );
+    },
+  );
+
+  it("数字で始まるキーでも、課題の URL と eventId を組み立てる", () => {
+    const ev = toActivityEvent(
+      { id: 700, type: 2, content: { key_id: 3 } },
+      { id: 12, key: "2026_DEV" },
+      HOST,
+    );
+    expect(ev.eventId).toBe(`${HOST}:activity:12:700`);
+    expect(ev.data).toMatchObject({
+      project_key: "2026_DEV",
+      issue_key: "2026_DEV-3",
+      url: `https://${HOST}/view/2026_DEV-3`,
+    });
   });
 });
 

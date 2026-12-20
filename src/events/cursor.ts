@@ -90,12 +90,26 @@ export function decodeCursor(cursor: string, binding: CursorBinding): Positions 
   if (typeof p !== "object" || p === null || Array.isArray(p)) {
     throw new CursorError("cursor の位置を読めない");
   }
-  const positions: Positions = {};
+  // 継承したキー(toString など)を位置と取り違えないよう、プロトタイプを持たない。__proto__ は拒否する。
+  const positions = Object.create(null) as Positions;
   for (const [key, value] of Object.entries(p as Record<string, unknown>)) {
-    if (!isPosition(value)) throw new CursorError("cursor の位置を読めない");
+    if (key === "__proto__" || !isPosition(value)) throw new CursorError("cursor の位置を読めない");
     positions[key] = value;
   }
   return positions;
+}
+
+/**
+ * 位置のキーが、決めたキーの集合とちょうど一致するか(要素ごとに比べる。並びは問わない)。
+ * join(",") の比較だと `{"10,11": n}` が `["10", "11"]` と一致してしまう(Carbon の指摘 1)。
+ */
+export function hasExactPositionKeys(positions: Positions, keys: readonly string[]): boolean {
+  const actual = Object.keys(positions).sort();
+  const expected = [...keys].sort();
+  return (
+    actual.length === expected.length &&
+    expected.every((key, i) => actual[i] === key && Object.hasOwn(positions, key))
+  );
 }
 
 /** space のホストと Backlog の利用者 ID の SHA-256(先頭 128 bit の 16 進)。値そのものは cursor にもログにも出さない。 */

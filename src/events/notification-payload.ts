@@ -56,7 +56,8 @@ export interface NotificationLike {
   [key: string]: unknown;
 }
 
-const ISSUE_KEY = /^([A-Z][A-Z0-9_]*)-(\d+)$/;
+/** 課題キー(プロジェクトキーの許可リスト + `-` + 数字)。 */
+const ISSUE_KEY = /^([A-Z0-9_]+)-(\d+)$/;
 
 const positiveInt = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;

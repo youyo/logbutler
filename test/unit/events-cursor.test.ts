@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { CursorError, decodeCursor, encodeCursor, principalHash } from "../../src/events/cursor";
+import {
+  CursorError,
+  decodeCursor,
+  encodeCursor,
+  hasExactPositionKeys,
+  principalHash,
+} from "../../src/events/cursor";
 
 const binding = {
   name: "backlog.activity",
@@ -69,5 +75,41 @@ describe("cursor(署名なし。版・イベント名・正規化した argument
     expect(a).toMatch(/^[0-9a-f]{32}$/);
     expect(new Set([a, b, c]).size).toBe(3);
     expect(a).toBe(await principalHash("example.backlog.com", 42));
+  });
+});
+
+describe("位置のキーの照合(Carbon の指摘 1。要素ごとに比べる)", () => {
+  it("同じキーの集合なら一致(並びは問わない)", () => {
+    expect(hasExactPositionKeys({ "10": 1, "11": 2 }, ["11", "10"])).toBe(true);
+    expect(hasExactPositionKeys({ space: 1 }, ["space"])).toBe(true);
+  });
+
+  it.each([
+    ["カンマ入りの 1 つのキー", { "10,11": 100 }, ["10", "11"]],
+    ["キーが足りない", { "10": 1 }, ["10", "11"]],
+    ["キーが多い", { "10": 1, "11": 2 }, ["10"]],
+    ["名前が違う", { "10": 1, "12": 2 }, ["10", "11"]],
+    ["取得元が 1 つでない", { space: 1, x: 2 }, ["space"]],
+    ["取得元の名前が違う", { notification: 1 }, ["space"]],
+  ])("%s は一致しない", (_label, positions, keys) => {
+    expect(hasExactPositionKeys(positions as Record<string, number>, keys)).toBe(false);
+  });
+
+  it("__proto__ を位置のキーに持つ cursor は拒否する", () => {
+    const raw = JSON.stringify({
+      v: 1,
+      n: binding.name,
+      a: binding.args,
+      u: binding.principal,
+      p: JSON.parse('{"__proto__": 1}'),
+    }).replace('"p":{}', '"p":{"__proto__":1}');
+    expect(raw).toContain('"__proto__":1');
+    expect(() => decodeCursor(b64(raw), binding)).toThrow(CursorError);
+  });
+
+  it("decodeCursor の位置は継承したキーを持たない(toString などを位置と取り違えない)", () => {
+    const positions = decodeCursor(encodeCursor(binding, { "10": 1 }), binding);
+    expect(hasExactPositionKeys(positions, ["10", "toString"])).toBe(false);
+    expect(Object.getPrototypeOf(positions)).toBeNull();
   });
 });
