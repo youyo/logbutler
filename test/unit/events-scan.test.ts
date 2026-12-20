@@ -111,6 +111,8 @@ describe("scanActivities(desc。位置の ID 以下に届いたら止める)", (
     expect(r.items.map((a) => a.id)).toEqual([11, 12]);
     expect(r.position).toBe(12);
     expect(r.invalidIds).toBe(3);
+    // 捨てた項目は配れないので、欠落の可能性として truncated を付ける
+    expect(r.truncated).toBe(true);
   });
 
   it("latestActivityPosition: 最新 1 件の ID(無ければ 0)", async () => {
@@ -199,6 +201,7 @@ describe("scanNotifications(並びを仮定しない)", () => {
     expect(r.items.map((n) => n.id)).toEqual([11, 12]);
     expect(r.position).toBe(12);
     expect(r.invalidIds).toBe(2);
+    expect(r.truncated).toBe(true);
     expect(src.calls).toHaveLength(0);
   });
 

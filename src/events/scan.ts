@@ -31,7 +31,7 @@ export interface ScanResult<T> {
   items: T[];
   /** 次の位置。 */
   position: number;
-  /** 欠落がある・ありうる(ページ上限で止めた、notification の並びが崩れていて先へ進めなかった)。 */
+  /** 欠落がある・ありうる(ページ上限で止めた、notification の並びが崩れていて先へ進めなかった、不正な ID を捨てた)。 */
   truncated: boolean;
   /** 安全な整数でない ID を捨てた件数(診断ログ用)。 */
   invalidIds: number;
@@ -66,7 +66,8 @@ export async function scanActivities<T extends IdItem>(
   const done = (truncated: boolean): ActivityScanResult<T> => ({
     items: [...fresh].reverse(),
     position: Math.max(from, fresh[0]?.id ?? from),
-    truncated,
+    // 安全な整数でない ID を捨てた check は、配れなかった項目があるので欠落の可能性として truncated にする。
+    truncated: truncated || invalidIds > 0,
     invalidIds,
     behindPosition,
   });
@@ -136,7 +137,7 @@ export async function scanNotifications<T extends IdItem>(
   const done = (truncated: boolean): NotificationScanResult<T> => ({
     items: [...seen.values()].sort((a, b) => a.id - b.id),
     position,
-    truncated,
+    truncated: truncated || invalidIds > 0,
     knownBeforeNew,
     outOfOrder,
     invalidIds,

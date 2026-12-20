@@ -238,12 +238,13 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - `BacklogClient` は fetch の前に回数を数える(`src/backlog/client.ts:177-178`)ので、401・429・失敗した呼び出しも 1 回に数える。式は `src/events/lifetime.ts` の `activityCallBreakdown` / `notificationCallBreakdown`(内訳: 解決・開始時・通常)。
 - **終わらせ方(Sol 3)**: 締め切り・stream の中の 401・予算切れで `server.close()` したとき、SSE の本文が終わり、そのあと Backlog を呼ばないことを E2E で固定した。クライアントが本文を cancel したときも同じ。各 fetch の前に締め切りを見て、check の途中で過ぎたら残りのページを呼ばない。予算切れの経路は、テスト用のコード引数 `callBudgetOverride` で上限を下げて通す。
 - **429(Sol 4)**: 空の結果では cursor を進めない(同じ cursor を返す。待ちのあいだの更新も、あとで届く)。**429 は連続エラー(5 回)に数えない**。待ちは間隔の 2〜8 倍で、そのあいだ Backlog を呼ばないこと、寿命が 15 分で切れることで、呼び出しは抑えられるため。成功した check で、429 の回数と連続エラーの回数をともに 0 に戻す。
-- **配信の保証(Sol 5)**: ベストエフォート。
-  - `truncated: true` は、欠落がある・ありうるという知らせ。
+- **配信の保証(Sol 5。再確認で文言を強めた)**: ベストエフォートで、**欠落しないことは保証しない**。
+  - `truncated: true` は、検出できた打ち切りや欠落の可能性の知らせ(ページ上限、notification の並びの崩れ、不正な ID を捨てた)。**`false` でも欠落が無いとは保証しない**。
+  - 再接続しても、欠落が必ず取り戻せるとは限らない(Backlog の履歴の保持範囲、寿命、ページ上限による)。
   - 再接続で同じイベントが再び届きうるので、クライアントは `eventId` で重複を除く。
   - 初回の「今から」は、購読を始めたときに観測した位置。それより前の更新は届かない。
 - **読み切らずに流す判定(Sol 6)**: `events=true` のとき、`events/stream` 以外の応答(`tools/call`・`events/list`)が有限で読み切れることを E2E で固定した。
-- **不正な ID と削除(verifier)**: 安全な整数でない ID は捨てて、件数を診断ログ(`invalid_ids`)に出す(位置が NaN にならない)。activity で最新の ID が位置より小さい(削除など)ときは、閉じずに診断ログ(`behind_position`)だけに出す。閉じると再接続を繰り返すため。
+- **不正な ID と削除(verifier)**: 安全な整数でない ID は捨てて、件数を診断ログ(`invalid_ids`)に出す(位置が NaN にならない)。捨てた check には `truncated: true` を付ける(Sol の再確認。activity と notification の両方)。activity で最新の ID が位置より小さい(削除など)ときは、閉じずに診断ログ(`behind_position`)だけに出す。閉じると再接続を繰り返すため。
 - **ログ(verifier)**: 診断ログに、値・トークン・cursor の中身(トークン・space のホスト・プロジェクトのキー・Backlog の文面)が出ないことを、console を spy する E2E で確かめた。
 
 ### 未検証の前提(追加。manual-verification の V28〜V32)
@@ -299,4 +300,11 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - 購読の状態が無いとき(SDK の順序では起きないはず)は、stream が終わる種類(`unsupported`)の EventsError にする(`missingSubscriptionState`)。
 - **足したテスト**: 1 回の check が 100 件を超えて返したとき(250 件)、activity・notification とも全件が届く(E2E)。別の利用者の cursor は Backlog を呼ぶ前に拒否する(unit は `test/unit/events-cursor.test.ts` の「利用者(space)が違う」、E2E を追加)。
 - **マージの前提(変えない)**: P3、V29、Carbon のレビュー、修正後の head で CI と verifier が通ること、Sol の再確認、#16 のあとの rebase は衝突の解消だけ、利用者のマージの承認。
+
+### Sol の再確認(2026-12-21、e22efcc。決裁とは別の意見)と採否
+- 判定: **条件付き**。前回の 5 つの解除条件のうち 3 つは満たし、2 つは条件付きで満たす。
+- 求められた 2 点はどちらも採った:
+  1. 配信の保証の明記(ベストエフォートで欠落しないことは保証しない、`truncated: false` でも欠落が無いとは限らない、再接続で必ず取り戻せるとは限らない)→ README と上の「レビュー後の修正」に書いた。
+  2. 安全な整数でない ID を捨てた check に `truncated: true` を付ける(activity と notification)→ `src/events/scan.ts` で対応し、unit で固定した。
+- 補足: C = 30 は check の回数の**上限**で、実際の回数ではない(429 の待ち・締め切り・切断で減る)。455 と 90 は **Backlog の呼び出し**の上限で、Workers のサブリクエストの数とは別物(KV の stale の印の書き込みなどは含まない)。
 
