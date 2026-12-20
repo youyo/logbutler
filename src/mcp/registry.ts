@@ -255,8 +255,9 @@ export function parseToolConfig(
     throw new QueryError(`read_only は true か false: ${readOnlyValues[0]}`);
   }
   const config: ToolConfig = { toolsets, readOnly: ro === "true" };
-  // 公開ツールが 0 個だと MCP サーバーが tools capability を宣言せず、tools/list が 404 になる。
-  // 空の一覧を返すのではなく、組み合わせの誤りとして理由つきで弾く。
+  // 公開ツールが 0 個の組み合わせは、空の一覧を返すのではなく、誤りとして理由つきで 400 にする。
+  // (createMcpServer は tools capability を常に宣言するので、tools: [] の McpServer でも tools/list は空で返る。
+  // 以前の「capability を宣言せず 404」という前提はもう成り立たない。本番では api-handler がこの検査で先に弾く。)
   if (selectTools(tools, config).length === 0) {
     const sets = toolsets === "all" ? "all" : [...toolsets].sort().join(",");
     throw new QueryError(

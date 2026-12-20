@@ -196,6 +196,26 @@ describe("/mcp のハンドラ", () => {
     expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32603);
   });
 
+  describe("capabilities の見張り(subscriptions/listen の SSE を開いたままにしない。ADR 0002 の追記)", () => {
+    // 本番と同じ ALL_TOOLS を登録した McpServer。registerTool が capability を true で上書きしないことも確かめる。
+    const production = () =>
+      createMcpServer({ getClient: () => fakeClient(), onBacklogUnauthorized: () => {} });
+
+    it("ツールを登録しても tools は { listChanged: false } だけ", () => {
+      expect(production().server.getCapabilities().tools).toEqual({ listChanged: false });
+    });
+
+    // 将来 resources / prompts(スキルの配信など)を足すと、McpServer は listChanged: true を既定で広告する。
+    // すると subscriptions/listen の SSE が閉じず、apiHandler の await response.text() が待ち続ける不具合が再発する。
+    // この unit が落ちたら、足した種類で listChanged / subscribe を広告しない設計を先に決めること。
+    it("prompts.listChanged・resources.listChanged・resources.subscribe のどれも true を広告しない", () => {
+      const caps = production().server.getCapabilities();
+      expect(caps.prompts?.listChanged).not.toBe(true);
+      expect(caps.resources?.listChanged).not.toBe(true);
+      expect(caps.resources?.subscribe).not.toBe(true);
+    });
+  });
+
   it("workers.dev のホストでは Host ヘッダーを検証する(一致しなければ 403)", async () => {
     const handler = createMcpHandler(factory, { route: "/mcp" });
     const url = "https://logbutler.example.workers.dev/mcp";
