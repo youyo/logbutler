@@ -10,9 +10,18 @@ export interface McpServerDeps extends RegisterDeps {
   tools?: readonly ToolDefinition[];
 }
 
-/** リクエストごとに生成する(createMcpHandler の要件。同時リクエスト間で状態を共有しない)。 */
+/**
+ * リクエストごとに生成する(createMcpHandler の要件。同時リクエスト間で状態を共有しない)。
+ *
+ * `tools.listChanged` は広告しない。McpServer の既定(true)のままだと、2026-07-28 のクライアントが送る
+ * `subscriptions/listen` に SDK が終わらない SSE を返し、POST の応答を読み切る apiHandler が待ち続ける。
+ * ツールの一覧は URL クエリと binding で要求ごとに決まり、接続中に変わらないので、変更の通知は要らない。
+ */
 export function createMcpServer(deps: McpServerDeps): McpServer {
-  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
+  const server = new McpServer(
+    { name: SERVER_NAME, version: SERVER_VERSION },
+    { capabilities: { tools: { listChanged: false } } },
+  );
   registerTools(
     server,
     deps.tools ?? ALL_TOOLS,

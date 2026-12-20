@@ -196,6 +196,10 @@ describe("/mcp のハンドラ", () => {
     expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32603);
   });
 
+  it("McpServer は tools.listChanged を広告しない(subscriptions/listen の SSE を開いたままにしない)", () => {
+    expect(factory().server.getCapabilities().tools?.listChanged).toBe(false);
+  });
+
   it("workers.dev のホストでは Host ヘッダーを検証する(一致しなければ 403)", async () => {
     const handler = createMcpHandler(factory, { route: "/mcp" });
     const url = "https://logbutler.example.workers.dev/mcp";

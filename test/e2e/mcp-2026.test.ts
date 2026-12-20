@@ -117,6 +117,44 @@ describe("E2E 12-1b: 2026-07-28 レーンの read_only", () => {
   });
 });
 
+describe("E2E 12-1c: subscriptions/listen を受けても要求が待ち続けない", () => {
+  // tools.listChanged を広告すると、SDK は subscriptions/listen に終わらない SSE を返す。apiHandler は POST の応答を
+  // 読み切る(Backlog 401 の変換のため)ので、応答が返らなくなる。Logbutler は一覧の変更を通知しない(ステートレス)。
+  const withinFiveSeconds = <T>(p: Promise<T>) =>
+    Promise.race([
+      p,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("5 秒以内に応答が返らない")), 5_000),
+      ),
+    ]);
+
+  it("subscriptions/listen の応答が 5 秒以内に返り、本文も読み切れる。Backlog は呼ばれない", async () => {
+    const { token, calls } = await loggedIn();
+    const text = await withinFiveSeconds(
+      modernRequest(token, "subscriptions/listen", {
+        notifications: { toolsListChanged: true },
+      }).then(async (res) => {
+        expect(res.status).toBe(200);
+        return res.text();
+      }),
+    );
+    // 受け付けた通知の種類は空(広告していないので honored にならない)で、すぐに購読の終わりの結果が来る。
+    expect(text).toContain('"method":"notifications/subscriptions/acknowledged"');
+    expect(text).toContain('"notifications":{}');
+    expect(text).toContain('"id":1,"result":{"resultType":"complete"');
+    expect(calls).toHaveLength(0);
+  });
+
+  it("server/discover は tools.listChanged を広告しない", async () => {
+    const { token } = await loggedIn();
+    const rpc = await readRpc(await modernRequest(token, "server/discover"));
+    const capabilities = (rpc.result as { capabilities?: { tools?: { listChanged?: boolean } } })
+      ?.capabilities;
+    expect(capabilities?.tools).toBeDefined();
+    expect(capabilities?.tools?.listChanged).not.toBe(true);
+  });
+});
+
 describe("E2E 12-2: ヘッダーと本文の不一致は拒否される(request-body.ts が検証を迂回しない)", () => {
   const call = { name: "logbutler_user_me", arguments: {} };
 
