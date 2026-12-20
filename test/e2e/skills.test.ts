@@ -257,10 +257,13 @@ describe("E2E: skills=true", () => {
     for (const skill of list.skills) {
       const file = skill.resources[0];
       expect(file?.uri).toBe(skill.uri);
-      const { text } = await readSkill(token, skill.uri, "?skills=true");
+      const { rpc, text } = await readSkill(token, skill.uri, "?skills=true");
       expect(text).toBeDefined();
       expect(file?.digest).toBe(await sha256(text ?? ""));
       expect(text).not.toContain(UNAVAILABLE_HEADING);
+      // スキルのファイルの resources/read にも同じ cacheHint が付く(2026-07-28)
+      expect((rpc.result as { ttlMs?: number }).ttlMs).toBe(list.ttlMs);
+      expect((rpc.result as { cacheScope?: string }).cacheScope).toBe("private");
     }
 
     const get = await rpcOf(

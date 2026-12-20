@@ -38,8 +38,8 @@ ${WRITE_CONFIRMATION_NOTE}
    - カテゴリ: \`logbutler_meta_categories\` から選び、\`category_ids\`(カンマ区切り)に渡す。
    - バージョン・マイルストーン: \`logbutler_meta_version\` から選び、\`version_ids\` / \`milestone_ids\` に渡す。
    - 期限・開始日: \`due_date\` / \`start_date\`(YYYY-MM-DD)。「来週の金曜」のような言い方は、利用者のタイムゾーンで日付に直す。
-   - 優先度: \`priority_id\` を省くと既定(中)になる。高・低にするときも ID を推測しない。同じプロジェクトの課題を \`logbutler_issue_get\` で開き、\`priority\` の ID と名前の対応を確かめる。
-   - 親課題: \`parent_issue_id\`(数値の ID)。孫課題を作れるかはプロジェクトの設定(\`logbutler_project_get\` の \`grandchildIssueEnabled\`)しだいで、作れない階層を指定すると \`argument_error\` になる。
+   - 優先度: \`priority_id\` を省くと既定(中)になる。高・低にするときも ID を推測しない。同じプロジェクトの課題を \`logbutler_issue_get\`(\`detail=full\`。既定)で開き、\`priority\` の ID と名前の対応を確かめる(\`detail=summary\` では名前しか返らない)。
+   - 親課題: \`parent_issue_id\`(数値の ID)。孫課題を作れるかはプロジェクトの設定(\`logbutler_project_get\` の \`grandchildIssueEnabled\`)で決まる。作れない階層を指定すると \`argument_error\` が返るので、message を読んで親を選び直す。
 5. 重複を確かめる。\`logbutler_issue_list\` を \`project_keys\`・\`keyword\`(件名の主な語)・\`status_id=not-closed\`・\`detail=summary\` で呼ぶ。似た課題があれば利用者に示し、作るかどうかを決めてもらう。
 6. \`logbutler_issue_create\` を呼ぶ。必須は \`project_key\`・\`summary\`・\`issue_type_id\`。
    - 応答が途切れたら、呼び直す前に \`logbutler_issue_list\` で作られていないかを確かめる。同じ引数で 5 分以内に呼び直すと最初の結果が返るが、確実ではない。

@@ -22,26 +22,13 @@ import {
   UNAVAILABLE_HEADING,
   WRITE_CONFIRMATION_NOTE,
 } from "../../src/skills";
-import guideSrc from "../../src/skills/docs/guide.ts?raw";
-import issueCreateSrc from "../../src/skills/docs/issue-create.ts?raw";
-import issueInvestigateSrc from "../../src/skills/docs/issue-investigate.ts?raw";
-import myWorkSrc from "../../src/skills/docs/my-work.ts?raw";
-import extensionSrc from "../../src/skills/extension.ts?raw";
-import indexSrc from "../../src/skills/index.ts?raw";
-import noteSrc from "../../src/skills/note.ts?raw";
-import typesSrc from "../../src/skills/types.ts?raw";
 
-/** src/skills/ の全ファイル(足したらここにも足す。下のテストがファイル数で気づかせる)。 */
-const SKILL_SOURCES: Record<string, string> = {
-  "index.ts": indexSrc,
-  "types.ts": typesSrc,
-  "note.ts": noteSrc,
-  "extension.ts": extensionSrc,
-  "docs/guide.ts": guideSrc,
-  "docs/my-work.ts": myWorkSrc,
-  "docs/issue-investigate.ts": issueInvestigateSrc,
-  "docs/issue-create.ts": issueCreateSrc,
-};
+/** src/skills/ の全ファイル(足したファイルも自動で検査に入る)。 */
+const SKILL_SOURCES = import.meta.glob("../../src/skills/**/*.ts", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
 
 const byName = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 const tool = (name: string): ToolDefinition => {
@@ -224,7 +211,7 @@ describe("書き込みツールと注釈(承認の文言の代わりに固定す
 describe("固定の文書(ADR 0019 と同じ型)", () => {
   it("src/skills/ は env・ToolContext・backlog・auth を import しない", () => {
     const files = Object.entries(SKILL_SOURCES);
-    expect(files.length).toBe(8);
+    expect(files.length).toBeGreaterThanOrEqual(8);
     for (const [path, src] of files) {
       expect(src, path).not.toMatch(/from\s+["'][^"']*\/env["']/);
       expect(src, path).not.toMatch(/import[^;]*\bToolContext\b/);
