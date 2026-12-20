@@ -79,11 +79,11 @@
 
 ## 未検証の前提
 
-確認手順は [docs/manual-verification.md](../manual-verification.md) の V28・V29 と P3。
+確認手順は [docs/manual-verification.md](../manual-verification.md) の V33・V34 と P3。
 
 1. **P3**: Portal が登録 URL のクエリ(`?skills=true`)を保持する。落ちるなら opt-in の方式ごと再上申(`src/mcp/opt-in.ts` だけを作り直す)
-2. **V28**: Portal 経由で、スキルが `skill://<サーバー ID>/<name>/SKILL.md` として見え、Claude Code の `/mcp` の「View skills」と `/logbutler:<name>` で使える
-3. **V29**: `toolsets` / `read_only` を付けた接続で、出し分けた結果が Portal 経由でも同じに見える(Portal がスキルを接続ごとに取り直すか、キャッシュの `ttlMs` を守るか)
+2. **V33**: Portal 経由で、スキルが `skill://<サーバー ID>/<name>/SKILL.md` として見え、Claude Code の `/mcp` の「View skills」と `/logbutler:<name>` で使える
+3. **V34**: `toolsets` / `read_only` を付けた接続で、出し分けた結果が Portal 経由でも同じに見える(Portal がスキルを接続ごとに取り直すか、キャッシュの `ttlMs` を守るか)
 4. クライアント側の条件(公式ドキュメントの記述で、実機では未確認): Claude Code v2.1.331 以降(claude.ai のコネクタ経由は v2.1.347 以降)。`claude -p`・Agent SDK・GitHub Actions では使えない。Team / Enterprise は組織が「Skills over MCP」を有効にするまで無効(2027-01-21 から既定で有効)
 
 ## 適用範囲
@@ -108,6 +108,8 @@
 | 1 | verifier | PASS。軽微 2 件: 未実測の断定(my-work の「どちらも読むだけで、既読にはならない」)、綴り違いの非互換 | 採る | 断定をやめ「読み取り専用のツール(Logbutler は既読にする API を呼ばない)」に弱めた。綴り違いの 400 を README と本 ADR に明記した |
 | 2 | Sol(openai/gpt-6.1-sol、2026-12-21) | 条件付き。(a) 失敗した Promise の消し方: 上限での全消し → 同じキーの再登録 → 古い Promise の失敗で、新しいエントリーを消す競合 | 採る | `cachedEntry` に分け、いまのエントリーが自分のときだけ消す。競合を再現する unit を先に書き、修正前に落ちることを確かめた |
 | 3 | Sol | (b) 綴り違いの 400 は既存 URL への非互換なので明記する | 採る | README のスキルの節と本 ADR に書き、`SKILLS` が有効化しない(400)ことと、無関係のキーが無視されることを unit で固定した(第 5 報で判定を狭めた) |
-| 4 | Sol | (c) Portal での URI の往復と、接続間で本文が混ざらないことを実機で確かめる | 採る | docs/manual-verification.md の V28 に「skills/list の URI をそのまま resources/read(skills/get)に渡して読める」、V29 に「toolsets が違う 2 接続で同じスキルの本文が混ざらない」を足した |
+| 4 | Sol | (c) Portal での URI の往復と、接続間で本文が混ざらないことを実機で確かめる | 採る | docs/manual-verification.md の V33 に「skills/list の URI をそのまま resources/read(skills/get)に渡して読める」、V34 に「toolsets が違う 2 接続で同じスキルの本文が混ざらない」を足した |
 | 5 | Sol | 採らなかった指摘 | なし | SSE の終了は既存の E2E(`skills=true` の `subscriptions/listen`)で固定済み |
-| 6 | Carbon(agy の gemini-4-carbon-high) | 利用枠の上限(429)で未実施 | 未実施 | 回復後に実施し、結果をこの表に追記する |
+| 6 | Carbon(agy の gemini-4-carbon-high) | 条件付き。(a) 指摘 4: PR #17 と実機確認の番号(`## I.`・V28・V29)がぶつかる | 採る | #16 の側を `## J.` と V33・V34 に改番し、ADR・README・CLAUDE.md の参照も直した |
+| 7 | Carbon | (b) 指摘 6: `skills/get` が生の URI で引き、`resources/read` と URI の扱いが違う。本文に絶対の `skill://` リンクがあると Portal の前置きで壊れる | 採る | source の `get` と `read` は `new URL(uri).href` で正規化してから引く。`skill://GUIDE/SKILL.md` で get と read が同じ結果になることと、本文に絶対の `skill://` が無いことを unit で固定した |
+| 8 | Carbon | opt-in のテストファイルの統合 | #17 の rebase で行う | #16 では行わない |

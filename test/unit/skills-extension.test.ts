@@ -99,6 +99,27 @@ describe("skills/list・skills/get・resources/read", () => {
     expect(skill?.frontmatter.name).toBe("my-work");
   });
 
+  it.each(["SKILL://guide/SKILL.md", "skill://guide/./SKILL.md"])(
+    "URI の表記ゆれ %s でも、skills/get と resources/read は同じ(正規形の)スキルを返す",
+    async (uri) => {
+      const make = server({ skills: true });
+      const get = await rpcTo(make, "skills/get", { uri });
+      const read = await rpcTo(make, "resources/read", { uri });
+      const skill = (get.result as { skill?: SkillEntry } | undefined)?.skill;
+      expect(skill?.frontmatter.name).toBe("guide");
+      const text = (read.result as { contents?: { text?: string }[] })?.contents?.[0]?.text ?? "";
+      expect(text.startsWith("---\nname: guide\n")).toBe(true);
+    },
+  );
+
+  it("スキル名の大文字(skill://GUIDE/SKILL.md)は、skills/get も resources/read も同じく見つからない(-32602)", async () => {
+    const make = server({ skills: true });
+    const get = await rpcTo(make, "skills/get", { uri: "skill://GUIDE/SKILL.md" });
+    const read = await rpcTo(make, "resources/read", { uri: "skill://GUIDE/SKILL.md" });
+    expect(get.error?.code).toBe(-32602);
+    expect(read.error?.code).toBe(-32602);
+  });
+
   it("read_only=true では issue-create を list・get・read のどれでも返さない(URI を知っていても読めない)", async () => {
     const make = server({ skills: true, ...withQuery("read_only=true") });
     const list = await rpcTo(make, "skills/list");

@@ -103,7 +103,7 @@ Logbutler のツールを上手に使うための手順書(スキル。日本語
 - 書き込みの前の確認は、ツールの注釈(`readOnlyHint` など)とクライアントの確認の仕組みに任せる。スキルは別の承認を求めない。クライアントが自動承認の設定だと、issue-create の書き込みは確認なしに実行される(利用者の決定で受け入れた危険)
 - 受け取れるクライアント(公式ドキュメントの記述。実機では未確認): Claude Code v2.1.331 以降(claude.ai のコネクタ経由は v2.1.347 以降。`/mcp` の View skills や `/<サーバー名>:<スキル名>` で使う)と、claude.ai・デスクトップ・モバイルのチャット(コネクタ経由)。**`claude -p`・Agent SDK・GitHub Actions では使えない**
 - Team / Enterprise のプランでは、組織の管理者が「Skills over MCP」を有効にするまで使えない(2027-01-21 から既定で有効)
-- Portal 経由では URI にサーバー ID が前置きされる(`skill://<サーバー ID>/guide/SKILL.md`)。Portal がクエリを保持するか(P3)と見え方(V28・V29)は未検証([実機確認リスト](docs/manual-verification.md))
+- Portal 経由では URI にサーバー ID が前置きされる(`skill://<サーバー ID>/guide/SKILL.md`)。Portal がクエリを保持するか(P3)と見え方(V33・V34)は未検証([実機確認リスト](docs/manual-verification.md))
 
 ## 開発
 

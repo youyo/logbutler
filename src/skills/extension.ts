@@ -74,10 +74,19 @@ function entryOf(selected: SelectedSkill): Promise<Skill> {
 
 const skillMdUri = (name: string) => `skill://${name}/SKILL.md`;
 
+/** URI の表記ゆれ(ホストの大文字など)を resources/read と同じ正規形にそろえる。解釈できなければそのまま。 */
+function normalizeUri(uri: string): string {
+  try {
+    return new URL(uri).href;
+  } catch {
+    return uri;
+  }
+}
+
 /** その要求で公開されるツールの名前から、配るスキルだけを持つ Skills extension を作る。 */
 export function createSkillsExtension(exposedTools: ReadonlySet<string>): SkillsExtension {
   const selected = selectSkills(exposedTools);
-  const byUri = new Map(selected.map((s) => [skillMdUri(s.doc.name), s]));
+  const byUri = new Map(selected.map((s) => [normalizeUri(skillMdUri(s.doc.name)), s]));
 
   const source: SkillSource = {
     async list(params) {
@@ -88,11 +97,11 @@ export function createSkillsExtension(exposedTools: ReadonlySet<string>): Skills
       return { skills: await Promise.all(selected.map(entryOf)) };
     },
     async get(uri) {
-      const s = byUri.get(uri);
+      const s = byUri.get(normalizeUri(uri));
       return s ? entryOf(s) : undefined;
     },
     async read(uri) {
-      const s = byUri.get(uri);
+      const s = byUri.get(normalizeUri(uri));
       return s ? { text: s.markdown, mimeType: "text/markdown" } : undefined;
     },
   };

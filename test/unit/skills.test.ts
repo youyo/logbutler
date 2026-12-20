@@ -208,6 +208,21 @@ describe("書き込みツールと注釈(承認の文言の代わりに固定す
   });
 });
 
+describe("本文のリンク", () => {
+  it("絶対の skill:// リンクを含めない(Portal が URI にサーバー ID を前置きするため、固定の URI は壊れる)", () => {
+    const all = new Set(ALL_TOOLS.map((t) => t.name));
+    for (const doc of SKILL_DOCS) {
+      expect(doc.body, doc.name).not.toMatch(/skill:\/\//i);
+    }
+    for (const q of ["", "toolsets=issue", "read_only=true"]) {
+      for (const s of selectSkills(exposedFor(q))) {
+        expect(s.markdown, `${s.doc.name} (${q})`).not.toMatch(/skill:\/\//i);
+      }
+    }
+    expect(all.size).toBeGreaterThan(0);
+  });
+});
+
 describe("固定の文書(ADR 0019 と同じ型)", () => {
   it("src/skills/ は env・ToolContext・backlog・auth を import しない", () => {
     const files = Object.entries(SKILL_SOURCES);
