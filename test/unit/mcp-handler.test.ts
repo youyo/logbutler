@@ -214,6 +214,20 @@ describe("/mcp のハンドラ", () => {
       expect(caps.resources?.listChanged).not.toBe(true);
       expect(caps.resources?.subscribe).not.toBe(true);
     });
+
+    // スキルの配信(ADR 0023)は resources を使う。skills=true の構成でも listChanged / subscribe を true にしない。
+    it("skills=true の構成でも resources.listChanged・resources.subscribe を true にしない", () => {
+      const caps = createMcpServer({
+        getClient: () => fakeClient(),
+        onBacklogUnauthorized: () => {},
+        skills: true,
+      }).server.getCapabilities();
+      expect(caps.resources).toBeDefined();
+      expect(caps.resources?.listChanged).not.toBe(true);
+      expect(caps.resources?.subscribe).not.toBe(true);
+      expect(caps.prompts?.listChanged).not.toBe(true);
+      expect(caps.tools).toEqual({ listChanged: false });
+    });
   });
 
   it("workers.dev のホストでは Host ヘッダーを検証する(一致しなければ 403)", async () => {
