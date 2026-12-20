@@ -155,5 +155,23 @@ Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontex
 ### 再審議の条件との関係
 - 本文の再審議の条件「段 2 で既存の E2E が通らない」に、文言の上では当たる(405 の 3 件が `Allow: POST` で落ちた)。CHANGELOG で文書化された変更なので、司令塔の指示で期待値を意図して変えた(上の表)。それ以外の既存テストは変えずに通った。
 
+### 利用者の承認(2026-12-21、leader 経由)
+- 例外の範囲(server と core の 2.6.0 だけ。以後の版は通常どおり 2 週間待つ)と、見直しの期限 2026-12-31 を、利用者が承認した。上の「例外の範囲と責任」はこの承認を受けた内容。
+
+### 独立レビュー後の補足(Carbon の指摘で確認。2026-12-21)
+上の表と「差の出ない変更」を、次のとおり補足する(上の記述は書き換えない)。出典の行は SDK の展開物で確かめた。
+- **Host / Origin(2.6.0、PR #3320)**: `http:` / `https:` の Origin と Host では差は出ない(`URL` の hostname が小文字になる)。ただし non-special scheme(`app://` `tauri://` など)の Origin は、`new URL(...).hostname` が大文字のまま残る。2.3.1 は `includes` の完全一致(`dist/index.mjs:1619`)で、大文字のホスト名は 403 だった。2.6.0 は `includesHostname`(`dist/index.mjs:1379-1381` で定義、Origin は `:1505`、Host は `:1405`)が大文字小文字を無視するので許可に変わる。403 が許可に変わる方向で、ブラウザや WebView 由来の Origin を持つクライアントにだけ関係する。`mcp-http-surface.test.ts` の期待値には当たらない。
+- **-32602 は旧版レーンにも効く(PR #2492)**: spec のメソッド(`initialize` `tools/list` `ping` など)の params 検証エラーは、2.3.1 では `throw new Error(outcome.message)`(`dist/src-Cqbh3MYc.mjs:6857`。JSON-RPC では -32603)、2.6.0 では `ProtocolError(InvalidParams, ...)`(`dist/src-Bhyim4Xz.mjs:7261`)。2026-07-28 レーンだけでなく旧版レーンの応答も変わる。E2E 12-2b に旧版レーンの 1 件を足した(2.3.1 に戻すと落ちることを確かめた)。
+- **`events/*` の `Mcp-Name`**: 400 / -32020 になるのは、`params.name` が文字列で本文にあるときだけ(`dist/src-Bhyim4Xz.mjs:5208-5218` の説明)。`params.name` が無い・文字列でないリクエストは、ヘッダーの検査を通って 404 / -32601 になる。表の「無い・`params.name` と違えば」は、`params.name` が文字列のときの話。
+- **旧版レーンの `params.requestState`**: 非文字列のとき、2.3.1 は常に -32602(`dist/mcp-DIH4cS6P.mjs:1203-1204`)。2.6.0 は 2026-07-28 レーンで処理したときだけ検査する(`dist/mcp-BsZdsxbD.mjs:839`)ので、旧版レーンでは検査されず、そのままツールが動く。src は `requestState` を使っていないので、実害はない。
+
+### 独立レビュー(2026-12-21)と採否
+Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の差分を独立にレビューさせた。レビューの意見は決裁とは別物で、採否はここに記録する。
+- 判定: Sol は #14 マージ可、#15 条件付き。Carbon は #14・#15 とも条件付き。
+- 採ったもの(#14): 上の補足 4 点(Host / Origin の non-special scheme、-32602 が旧版レーンにも効くこと、`events/*` の `Mcp-Name` の条件、旧版レーンの `requestState`)の記録。E2E 12-2b に旧版レーンの -32602 を足し、describe 名から「2026-07-28 レーン」の限定を外した。`plans/events-rollout.md` の段 2 の日付の矛盾を直し、2026-12-31 の見直しを手順に入れた。
+- 採ったもの(#15): capabilities の見張りの unit(ALL_TOOLS 登録の McpServer で `tools` が `{ listChanged: false }`、prompts / resources の `listChanged`・`subscribe` が `true` でない)と、E2E の `toBe(false)`・`clearTimeout`。`registry.ts` のコメントを実態に合わせた。ADR 0021 の「段 3 は `subscriptions/listen` の上に載せる」の訂正と、ADR 0002 の見張りの追記。
+- 採らなかったもの: 旧版レーンの JSON-RPC バッチ + 同 id の `notifications/cancelled` で応答が送られず、apiHandler の `await response.text()` が待ち続ける問題(Carbon の指摘 1。server 2.3.1 から。#15 の `subscriptions/listen` とは別の経路)は、今回は直さず**既知の残り**として ADR 0002 に記録した。読み取りの期限・上限の設計は、段 3(`events/stream` を素通しにする変更)でまとめて扱う。
+- Sol の個別の指摘のうち、上に無いものは、この ADR には転記していない。
+
 ### 本 PR に入れない既知の不具合
 - 2026-07-28 の `subscriptions/listen` に SDK が終わらない SSE を返し、apiHandler が POST の応答を読み切ろうとして待ち続ける。McpServer が `tools.listChanged: true` を広告しているため。server 2.3.1 でも再現する(段 1 からの既存の不具合)ので、cto の決裁どおり段 2 には入れず、別の PR(`fix/mcp-subscriptions-listen`、#15)で listChanged を広告しない形で直す。

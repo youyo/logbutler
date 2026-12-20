@@ -170,7 +170,7 @@ describe("E2E 12-2: ヘッダーと本文の不一致は拒否される(request-
   });
 });
 
-describe("E2E 12-2b: SDK 2.6.0 で変わった 2026-07-28 レーンの応答(ADR 0022 の 2026-12-21 の追記)", () => {
+describe("E2E 12-2b: SDK 2.6.0 で変わった応答(ADR 0022 の 2026-12-21 の追記)", () => {
   // server 2.6.0 の CHANGELOG(PR #3209): createMcpHandler は Events を提供しなくても events/* に Mcp-Name を要求する。
   it("events/subscribe に Mcp-Name がないと 400 / -32020", async () => {
     const { token, calls } = await loggedIn();
@@ -194,9 +194,24 @@ describe("E2E 12-2b: SDK 2.6.0 で変わった 2026-07-28 レーンの応答(ADR
   });
 
   // server 2.6.0 の CHANGELOG(PR #2492): spec のメソッドの params がスキーマに合わなければ -32603 ではなく -32602。
-  it("tools/list の cursor が文字列でなければ -32602 Invalid params", async () => {
+  it("2026-07-28 レーン: tools/list の cursor が文字列でなければ -32602 Invalid params", async () => {
     const { token, calls } = await loggedIn();
     const res = await modernRequest(token, "tools/list", { cursor: 123 });
+    expect((await readRpc(res)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
+  });
+
+  // 同じ変更は旧版レーン(initialize ありの 2025 系)にも効く(独立レビュー Carbon、2026-12-21)。2.3.1 では -32603。
+  it("旧版レーン: tools/list の cursor が文字列でなければ -32602 Invalid params", async () => {
+    const { token, calls } = await loggedIn();
+    const init = await mcpRequest(token, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "legacy-e2e", version: "0.0.0" },
+    });
+    expect(init.status).toBe(200);
+    await init.text();
+    const res = await mcpRequest(token, "tools/list", { cursor: 123 });
     expect((await readRpc(res)).error?.code).toBe(-32602);
     expect(calls).toHaveLength(0);
   });
