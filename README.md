@@ -86,6 +86,26 @@ MCP クライアント(Portal など)
 
 ツールの出力は、キーの形式が 2 通りある(logvalet と同じ混在。ADR 0004)。Backlog の生データ(`issue_get` や `issue_list` の `detail=full` など、Backlog の応答をそのまま返すもの)は **camelCase**(`issueKey`、`createdUser`)。Logbutler が加工した出力(分析系・`user_me`・`search`、`issue_get` / `issue_list` の `detail=summary`)は **snake_case**(`issue_key`、`project_key`)。形式を揃えたいときは、`detail=summary` を使う。
 
+## Events(beta。`events=true` で opt-in)
+
+接続 URL に `events=true` を付けると(`/mcp?events=true`)、MCP Events(SEP-3415)で Backlog の更新を **push** で受け取れる(ADR 0022)。付けなければ Events は宣言されず、`events/*` は未対応のまま。不正な値(`events=yes`)・綴り違い(`event=true`)・重複は 400。
+
+- **beta**。仕様・SDK とも実験的で、形が変わりうる
+- 届け方は push だけ(`events/stream`。`events/poll` と webhook は出さない)。Logbutler は 30 秒ごとに、**利用者自身の Backlog の権限で** Backlog を確かめる
+- **ベストエフォート**。stream は最大 15 分(MCP トークン・Backlog トークンの期限が早ければそこまで)で閉じる。クライアントは最後の cursor で再接続すると、その続きから受け取れる。切れていたあいだの取りこぼしを防げるかは、再接続と Backlog の履歴の保持範囲しだい
+- payload は**最小の項目**だけ(件名・本文・コメント・名前・メールアドレスは無い)。詳しい内容はツールで引く
+
+| イベント | 引数 | 届く範囲 | 届かないもの |
+|---|---|---|---|
+| `backlog.activity` | `scope`(必須。いまは `project` だけ)、`project_keys`(必須、1〜5 個)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント) | 指定しないプロジェクト、`categories` で選べない種類(`other`)、利用者が見られないもの。`scope=space`(スペース全体)は次の段で入れる予定で、参加していないプロジェクトの内容が届かないかは**未検証** |
+| `backlog.notification` | なし | 自分の通知のうち、**新しく追加されたもの**だけ | 既読・未読の変化、既存の ID のまま再び通知されたもの。購読しても通知を既読にはしない |
+
+- activity の payload: `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`
+- notification の payload: `notification_id`・`reason`・`reason_name`・`project_key`・`issue_key`・`comment_id`・`sender_id`・`created`・`url`(課題を持たない通知では、課題とコメントの項目は無い)
+- Backlog のトークンが使えなくなると、stream は閉じ、再接続は HTTP 401 になる(クライアントがトークンを更新すれば続く)。参照しているプロジェクトに 403 / 404 が返ると、購読は forbidden で終わる
+- 同じ利用者が stream を何本も開くと、その本数だけ Backlog を呼ぶ(本数は制限しない)。運用者が特定の利用者の stream をすぐに止める手順は runbook 5-4
+- 実機での確認項目は `docs/manual-verification.md` の V28〜V32、有効化の手順は `plans/events-rollout.md`
+
 ## 開発
 
 

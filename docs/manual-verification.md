@@ -344,6 +344,46 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 期待結果: 警告が出ない。残るなら、残るツール名の文字数から閾値を推定し、ADR 0020 を見直す(cto の再審議)。
 - 結果: 全ツール名 40 文字以内 はい ／ Portal の警告 消えた ／ 判定 OK ／ メモ: 2026-12-12、下流へのデプロイ後に Portal の画面で利用者が確認した。
 
+## I. MCP Events(ADR 0022 段 3a)
+
+`https://<domain>/mcp?events=true` で使う。手順の全体は [plans/events-rollout.md](../plans/events-rollout.md)。
+
+### V28 認可マトリクス(プロジェクトから外れたあとの `/notifications` を含む)
+
+- 出典: [ADR 0022](adr/0022-events-backlog-activity.md)(未検証の前提 2 と、2026-12-21 の追記)
+- 目的: Events が使う取得(project のアクティビティ・通知)が、見えないはずのものを返さないこと。
+- 手順: 既存ツールで確かめる(Events のコードは要らない)。(1) `logbutler_activity_list` の project で、参加していないプロジェクト・閲覧制限のある課題を含むプロジェクト・ゲストの利用者に何が返るかを見る。(2) 利用者をプロジェクトから外し、そのあとの `logbutler_notification_list` に、そのプロジェクトの過去の通知(`issue_key` など)が残るかを見る。
+- 期待結果: (1) は見えないものを返さない。(2) は記録する(残るなら、通知の payload に旧プロジェクトの `issue_key` が届きうることを ADR 0022 に書く)。
+- 結果: (未実施。試せなかった項目は「合格」ではなく「未検証」と書く)
+
+### V29 `GET /notifications` が既読にしないこと(notification のマージの条件)
+
+- 出典: ADR 0022(2026-12-21 の追記。cto 決裁 第 4 報)
+- 手順: `logbutler_notification_count`(`already_read=false`)→ `logbutler_notification_list` → もう一度 `logbutler_notification_count`(`already_read=false`)。
+- 期待結果: 2 回の count が同じ(取得しただけでは既読にならない)。違えば、notification を Events から外す。
+- 結果: (未実施)
+
+### V30 同じ課題に続けてコメントしたときの通知 ID の並び
+
+- 出典: ADR 0022(2026-12-21 の追記。Carbon の指摘 1-4)
+- 手順: 検証用のプロジェクトで、別の利用者から同じ課題に続けて 3 回コメントしてもらい、`logbutler_notification_list` の `id` と並びを記録する。
+- 期待結果: 新しい通知に新しい(大きい)ID が付く。既存の ID のまま先頭に移るなら、その通知は Events では新着として配られない(既知の制約)ので、頻度をメモする。
+- 結果: (未実施)
+
+### V31 Portal 経由の `events/stream` で `Mcp-Name` の不一致(-32020)が出ないこと
+
+- 出典: ADR 0022(2026-12-21 の追記。Carbon の指摘 5-5)
+- 手順: Portal 経由で `<server id>_backlog.activity` を購読する。Workers Logs で、その要求が 400 になっていないかを見る。
+- 期待結果: 購読できる(Portal が `params.name` と `Mcp-Name` の両方から接頭辞を外して中継する)。400 / -32020 なら Portal の中継の問題として記録し、Events の有効化を止める。
+- 結果: (未実施)
+
+### V32 Portal が `subscriptions/listen` を呼ぶか
+
+- 出典: ADR 0022(2026-12-21 の追記。cto 決裁 第 4 報の追補 1)
+- 手順: Portal 経由で接続し、Workers Logs に `subscriptions/listen` の要求が出るかを見る。
+- 期待結果: 呼ばないか、呼んでもすぐに返り(Logbutler は `listChanged` を広告しない)、接続が続く。
+- 結果: (未実施)
+
 ---
 
 ## 名前の長さ上限(実測)
@@ -389,4 +429,9 @@ Logbutler 本体(src)は長さを検証せず、Backlog の応答(`api_error` �
 | V25 | claude.ai のチャットで、固定 URL とコピー用の本文から feedback の issue を作成できる(仕様の U4) | ADR 0019 |
 | V26 | 山かっこのプレースホルダの GitHub での描画(仕様の U5) | ADR 0019 |
 | V27 | Portal の「ツール名が 40 文字を超える」警告が消えること | ADR 0020 |
+| V28 | 認可マトリクス(プロジェクトから外れたあとの `/notifications` を含む) | ADR 0022 |
+| V29 | `GET /notifications` が既読にしない(notification のマージの条件) | ADR 0022 |
+| V30 | 同じ課題に続けてコメントしたときの通知 ID の並び | ADR 0022 |
+| V31 | Portal 経由の `events/stream` で `Mcp-Name` の不一致が出ない | ADR 0022 |
+| V32 | Portal が `subscriptions/listen` を呼ぶか | ADR 0022 |
 | P1〜P5 | Portal を使う場合の (a)〜(e) | ADR 0002 / 0008 / 0009 |

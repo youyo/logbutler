@@ -294,6 +294,8 @@ pnpm exec wrangler kv key delete "<キー>" --binding OAUTH_KV -c wrangler.deplo
 grant を消すと、そのユーザーの MCP トークンは使えなくなり、リフレッシュもできない(再認可が必要)。Backlog 側の権限も取り消すなら、Backlog の個人設定で、そのアプリケーションの連携を解除してもらう。
 全員を無効にしたい場合は、Backlog のアプリケーションを削除する(以降の Backlog トークン更新はすべて失敗する)か、`BACKLOG_CLIENT_SECRET` を変更する。
 
+**稼働中の Events の stream(ADR 0022)は、grant を消しても止まらない**。OAuthProvider がトークンを確かめるのは要求の開始時の 1 回だけなので、既に開いている `events/stream` は、要求の中に持っている Backlog トークンで最大 15 分(stream の最大寿命)配信を続ける。すぐに止めるには、grant の削除に加えて、Backlog 側の連携も解除する(上のとおり個人設定での連携解除か、Backlog のアプリケーションの削除)。Backlog のトークンが使えなくなれば、次の check で Backlog が 401 を返し、stream は切れる(再接続は HTTP 401 になる)。
+
 ### 5-5. 障害時の切り分け
 
 まず `curl -s https://<domain>/healthz` で設定の状態を見る。次に、症状から:
