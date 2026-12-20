@@ -152,24 +152,32 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 
 ### 全ツールの経路が変わるデプロイの直後の確認とロールバック
 
-`/mcp` のハンドラの移行(ADR 0021)のように、全ツールの経路が一度に変わるデプロイでは、直後に次を順に確かめる。1 つでも期待と違えば、下のロールバックをする。
+`/mcp` のハンドラの移行(ADR 0021)や SDK の更新のように、全ツールの共通の経路が一度に変わるデプロイに使う。`/healthz` だけでは合格にしない。全体の段取りは `plans/events-rollout.md`。
+
+**デプロイの前に(1 回)**: 戻し先を控える。
+
+- `pnpm exec wrangler deployments list --name <Worker 名>` で、今動いている版の version ID を控える。下流の `main` のコミット SHA も控える。
+- 自動デプロイを止める権限があることを確かめる(`gh workflow disable Deploy -R <下流の owner/repo>`)。upstream の取り込みを自動化しているなら、その止め方も控える。
+
+**デプロイの直後**: 次を順に確かめる。1 つでも期待と違えば、下のロールバックをする。
 
 | # | 確認 | 期待 |
 |---|---|---|
 | 1 | `curl -s https://<domain>/healthz` | 200 と `{"status":"ok"}` |
-| 2 | `mise run verify:oauth -- https://<domain>/mcp` | 全段階が成功(終了コード 0)。`tools/list` の個数は R2 の binding ありで 89、なしで 88(ツールを足したらその数) |
-| 3 | `curl -si -X POST https://<domain>/mcp -H 'Content-Type: application/json' -d '{}'` | 401 と `WWW-Authenticate: Bearer ... resource_metadata="https://<domain>/.well-known/oauth-protected-resource/mcp"` |
+| 2 | `mise run verify:oauth -- https://<domain>/mcp`(新しい認可) | 全段階が成功する(終了コード 0)。`tools/list` の個数は、R2 の binding があれば 89、なければ 88(ツールを足したらその数)で、デプロイ前と同じ |
+| 3 | `curl -si -X POST https://<domain>/mcp -H 'Content-Type: application/json' -d '{}'`(未認証) | 401 と `WWW-Authenticate: Bearer ... resource_metadata="https://<domain>/.well-known/oauth-protected-resource/mcp"` |
 | 4 | `mise run verify:oauth -- "https://<domain>/mcp?toolsets=user&read_only=true"` | 成功し、ツールは 3 個(`user_me` `user_list` `user_get`)。クエリが `/mcp` まで届いている |
-| 5 | MCP クライアント(Portal 経由ならその接続)で、読み取りツールを 1 つ(例 `logbutler_user_me`、`logbutler_project_list`)と、書き込みツールを 1 つ(例 テスト用プロジェクトでの `logbutler_issue_comment_add`)呼ぶ | どちらも `isError` なし。書き込みは Backlog の画面でも確かめ、テスト用のコメントは消す |
-| 6 | Workers Logs(ダッシュボードの Workers & Pages → Logbutler → Logs、または `pnpm exec wrangler tail <Worker 名>`) | デプロイ前と比べて 5xx・例外の率が増えていない。`/mcp` の 403 が急に増えていない(Origin の検証。ADR 0021) |
+| 5 | 既存のクライアント(Claude、Portal 経由の接続など) | 再認可なしに使い続けられる。トークンの期限が切れたあとも、更新して使える |
+| 6 | MCP クライアントで、読み取りツールを 1 つ(例 `logbutler_issue_list`、`logbutler_user_me`)と、書き込みツールを 1 つ(確認用の課題に限る。例 `logbutler_issue_comment_add`)呼ぶ | どちらも `isError` なし。書き込みは Backlog の画面でも確かめる |
+| 7 | Workers Logs(ダッシュボードの Workers & Pages → Logbutler → Logs、または `pnpm exec wrangler tail <Worker 名>`)を 1 時間以上(運用者が決めた期間)見る | デプロイ前と比べて、5xx・例外の率、応答時間、認証の失敗(401)が増えていない。`/mcp` の 403 が急に増えていない(Origin の検証。ADR 0021) |
 
-ロールバック(下流リポジトリで行う。`main` への push で自動デプロイされるため、先に止める):
+**ロールバック**(下流リポジトリで行う)。`wrangler rollback` だけでは下流の `main` は戻らず、次の push で問題のある版が再びデプロイされる。必ず次の順にする。
 
 1. Deploy ワークフローを止める: `gh workflow disable Deploy -R <下流の owner/repo>`
-2. Worker を直前のバージョンに戻す: `pnpm exec wrangler rollback -c wrangler.deploy.jsonc`(先に `pnpm exec wrangler deployments list -c wrangler.deploy.jsonc` で戻し先を確かめる。`wrangler.deploy.jsonc` は `mise run deploy:render` で作る)
-3. 下流の `main` で、原因のコミット(upstream の取り込み)を `git revert` して push する(Deploy は止めてあるので、デプロイは走らない)
-4. Deploy を再開する: `gh workflow enable Deploy -R <下流の owner/repo>`。再開後の `main` への push、または手動実行で、revert 後の内容がデプロイされる
-5. 上の 1〜6 の確認をもう一度する
+2. Worker を戻す: `pnpm exec wrangler rollback <控えた version ID> --name <Worker 名>`(ダッシュボードの Deployments からでもよい)
+3. 下流の `main` で、取り込んだ変更を `git revert` して push する(Deploy は止めてあるので、デプロイは走らない)
+4. Deploy を再開する: `gh workflow enable Deploy -R <下流の owner/repo>`。必要なら workflow_dispatch で、戻した版を改めてデプロイする
+5. 上の 1〜7 の確認をもう一度する
 
 ### デプロイ後の実 Backlog 確認(`mise run test:live`、任意)
 

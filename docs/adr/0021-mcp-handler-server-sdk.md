@@ -1,11 +1,11 @@
 # ADR 0021: `/mcp` のハンドラを `@modelcontextprotocol/server` 自身の `createMcpHandler` に移す(振る舞いは変えない)
 
 - 状態: 採用(2026-12-20。cto の決裁(条件付き承認)の段 1)
-- 関連: ADR 0002(ステートレスな `createMcpHandler`。**本 ADR でハンドラの出どころを変更**)、ADR 0008(2026-07-28 と旧版の両レーン)、ADR 0018(MCP の POST 本文の上限 8 MiB)、`src/mcp/http-handler.ts`、`test/e2e/mcp-http-surface.test.ts`
+- 関連: ADR 0002(ステートレスな `createMcpHandler`。**本 ADR でハンドラの出どころを変更**)、ADR 0008(2026-07-28 と旧版の両レーン)、ADR 0018(MCP の POST 本文の上限 8 MiB)、ADR 0022(Events。本 ADR はその段 1)、`plans/events-rollout.md`、`src/mcp/http-handler.ts`、`test/e2e/mcp-http-surface.test.ts`
 
 ## 背景
 
-Logbutler を MCP の Events(SEP-3415。イベントの種類の発見と、購読による配信)に対応させ、Cloudflare MCP Server Portals 経由でポーリングなしに更新を届けたい(Events の設計は別の ADR で扱う)。Events は `@modelcontextprotocol/server` 2.6.x の `ext/events` が実装している。
+Logbutler を MCP の Events(SEP-3415。イベントの種類の発見と、購読による配信)に対応させ、Cloudflare MCP Server Portals 経由でポーリングなしに更新を届けたい(Events の設計は ADR 0022)。Events は `@modelcontextprotocol/server` 2.6.x の `ext/events` が実装している。
 
 今の `/mcp` は `agents`(0.28.1)の `createMcpHandler`(`agents/mcp/server`)で動いている。agents は次の理由で 2.6.x への更新の妨げになる。
 
@@ -16,7 +16,7 @@ cto の決裁(2026-12-20)は、本番の変更を 3 段に分けた。
 
 - **段 1(本 ADR)**: 固定済みの server 2.3.1 のまま、ハンドラを SDK 自身の `createMcpHandler` へ一括で移す。振る舞いは変えない。
 - **段 2(別の PR)**: server 2.6.x への更新と、agents の除去。
-- **段 3**: Events の実装。
+- **段 3(別の PR)**: Events の実装(ADR 0022)。
 
 `events/*` だけを別のハンドラへ振り分ける案と、peer 依存の `overrides` は決裁で却下された。
 
