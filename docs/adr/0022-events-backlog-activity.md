@@ -308,3 +308,18 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   2. 安全な整数でない ID を捨てた check に `truncated: true` を付ける(activity と notification)→ `src/events/scan.ts` で対応し、unit で固定した。
 - 補足: C = 30 は check の回数の**上限**で、実際の回数ではない(429 の待ち・締め切り・切断で減る)。455 と 90 は **Backlog の呼び出し**の上限で、Workers のサブリクエストの数とは別物(KV の stale の印の書き込みなどは含まない)。
 
+## 追記(2026-12-21): 段 3b `scope=space`(実測なしで入れる)
+本文と上の追記は書き換えない。
+
+### 利用者の決定(B6)と危険の受け入れ
+- 利用者は、認可マトリクス(V28)の実測を待たずに `scope=space` を入れると決めた。**参加していないプロジェクトの内容が届くおそれを受け入れる**、という利用者の決定。cto は追補 2 で、案 1(README とイベントの description に未検証と書く)と案 2(段 3a の直後の別 PR にする)の両方を条件に承認した。
+- 届きうる項目は payload の項目だけ: `project_key`、`issue_key`、種類(`type`・`type_name`・`category`)、利用者 ID(`created_user_id`)、Wiki の id(`wiki_id`)、リポジトリ名(`repository_name`)、URL。件名・本文・コメント・名前は届かない。
+- **認可マトリクスで漏れが見つかったら、この PR を revert し、既存ツール(`logbutler_activity_list` の space)の問題としても上申する**。残す条件(`scope` の明示が必須、`events=true` の opt-in、マトリクスは実測後に記入)はそのまま。
+
+### 仕様
+- `backlog.activity` の `scope` に `space` を加える。`space` のときは `project_keys` を受け付けない(指定されたら `argument_error`)。`categories` と `activity_type_ids` は project と同じ。
+- `GET /api/v2/space/activities` を、本人のトークンで `order=desc` で読む(activityTypeId[] で絞り、Backlog が絞らずに返しても外の種類は配らない)。走査・順序違反で閉じる・最新の ID が位置より小さいときはログだけ・truncated・403/404・429・締め切り・ログは project と同じ規則。
+- cursor の位置は 1 つ(取得元 `space`)。束縛(space と利用者のハッシュ)と正規化した arguments は同じで、scope が違えば arguments が違うので、project の cursor と space の cursor は互いに拒否する(E2E で固定)。
+- eventId: プロジェクトのあるアクティビティは `<space>:activity:<project id>:<activity id>` のまま(project と同じ ID になるので、クライアントは重複を除ける)。プロジェクトを持たないもの(type 25・26 のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。プロジェクトは各アクティビティの `project`(id と projectKey を検証)から取り、無ければ `project_key`・課題キー・URL を組み立てない(unit で固定)。
+- 予算: プロジェクトの解決は無い。開始時の check 3(「今から」なら 1)+ 通常 (C − 1) × 3 = C × 3 = 90(`spaceActivityCallBreakdown`)。
+
