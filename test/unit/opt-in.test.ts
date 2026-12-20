@@ -42,25 +42,30 @@ describe("parseOptIn: skills", () => {
     expect(() => parse("?skills=true&skills=false")).toThrow(/1 回だけ/);
   });
 
+  it.each(["skill", "Skills", "SKILLS", "skill_s", "skill-s", "SKILL", "Skill_S"])(
+    "決めた綴りの表記ゆれ %s=true は QueryError(黙って無効にしない)",
+    (key) => {
+      expect(() => parse(`?${encodeURIComponent(key)}=true`)).toThrow(QueryError);
+    },
+  );
+
   it.each([
-    "skill",
-    "Skills",
-    "SKILLS",
     "skils",
-    "skill_s",
     "skills-enabled",
     "enable_skills",
     "skillsets",
+    "skillset",
     "skills[]",
     "skills.enabled",
-  ])("綴り違い %s=true は QueryError(黙って無効にしない)", (key) => {
-    expect(() => parse(`?${encodeURIComponent(key)}=true`)).toThrow(QueryError);
+  ])("決めた綴りでない関係のないキー %s=true は無視する(有効にもならない)", (key) => {
+    expect(parse(`?${encodeURIComponent(key)}=true`)).toEqual({ skills: false });
   });
 
-  it("正確に skills でないキー(SKILLS=true・skills[]=true)は有効化せず、400 にする", () => {
-    for (const q of ["?SKILLS=true", "?skills[]=true", "?skills%5B%5D=true"]) {
+  it("SKILLS=true・skill=true は有効化せず 400 にする。skills[]=true は無視されて無効のまま", () => {
+    for (const q of ["?SKILLS=true", "?skill=true"]) {
       expect(() => parse(q)).toThrow(QueryError);
     }
+    expect(parse("?skills[]=true")).toEqual({ skills: false });
   });
 
   it("綴り違いのメッセージは正しいキーを示す", () => {

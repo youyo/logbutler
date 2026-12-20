@@ -24,8 +24,8 @@
 - SDK の `SkillsExtension` を `new McpServer(info, { extensions: [...] })` で載せる。要求ごとに McpServer を作るので(ADR 0002)、要求ごとに extension も作る
 - **opt-in**: `/mcp?skills=true` のときだけ配る(cto の決裁 第 4 報)。クエリの解釈は `src/mcp/opt-in.ts` の `parseOptIn` の 1 か所に置く(P3 が落ちたときの作り直しを小さくするため。Events の `events` も同じ関数に足す)
   - 値は `true` / `false` / 空(= 無効)。大文字と前後の空白は許す(`read_only` と同じ)
-  - 不正値・重複・綴り違い(小文字にして `_` `-` 空白を除くと `skil` を含む、`skills` 以外のキー)は QueryError で 400 `invalid_query`
-  - 綴り違いの 400 は、すでに `skill` などを URL に付けている接続にとって意図した非互換(黙って無効のまま接続するより、気づけるほうを採る。`SKILLS=true`・`skills[]=true` も 400 で、有効にならない)。unit で固定している
+  - 不正値・重複・綴りの表記ゆれ(小文字にして `_` `-` 空白を除くと `skill` か `skills` に一致する、`skills` 以外のキー。`SKILLS` `skill` `skill_s` など。cto の決裁 第 5 報で、`skil` を含む広い判定から、決めた綴りとの一致だけに狭めた)は QueryError で 400 `invalid_query`。`enable_skills` `skillset` `skills[]` などの無関係のキーは無視する
+  - 綴り違いの 400 は、すでに `skill` `SKILLS` `skill_s` などを URL に付けている接続にとって意図した非互換(黙って無効のまま接続するより、気づけるほうを採る)。無関係のキー(`skills[]` など)は無視され、有効にもならない。unit で固定している
   - クエリが無ければ、capability も resources も出さない。既存の E2E と `test/snapshots/tools_list.json` は無変更で通る
 - **resources の capability で listChanged / subscribe を true にしない**。スキルが resources のテンプレートを登録すると McpServer は `resources.listChanged: true` を既定で広告するので、`skills=true` のときだけ `capabilities.resources = { listChanged: false }` を先に入れる(`src/mcp/server.ts`)。subscribe は広告しない
   - PR #15 の capabilities の見張りの unit に、`skills=true` の構成の 1 ケースを足した。修正前は `listChanged: true` で落ちることを確かめた
@@ -107,7 +107,7 @@
 |---|---|---|---|---|
 | 1 | verifier | PASS。軽微 2 件: 未実測の断定(my-work の「どちらも読むだけで、既読にはならない」)、綴り違いの非互換 | 採る | 断定をやめ「読み取り専用のツール(Logbutler は既読にする API を呼ばない)」に弱めた。綴り違いの 400 を README と本 ADR に明記した |
 | 2 | Sol(openai/gpt-6.1-sol、2026-12-21) | 条件付き。(a) 失敗した Promise の消し方: 上限での全消し → 同じキーの再登録 → 古い Promise の失敗で、新しいエントリーを消す競合 | 採る | `cachedEntry` に分け、いまのエントリーが自分のときだけ消す。競合を再現する unit を先に書き、修正前に落ちることを確かめた |
-| 3 | Sol | (b) 綴り違いの 400 は既存 URL への非互換なので明記する | 採る | README のスキルの節と本 ADR に書き、`SKILLS` `skills[]` が有効化しない(400)ことを unit で固定した |
+| 3 | Sol | (b) 綴り違いの 400 は既存 URL への非互換なので明記する | 採る | README のスキルの節と本 ADR に書き、`SKILLS` が有効化しない(400)ことと、無関係のキーが無視されることを unit で固定した(第 5 報で判定を狭めた) |
 | 4 | Sol | (c) Portal での URI の往復と、接続間で本文が混ざらないことを実機で確かめる | 採る | docs/manual-verification.md の V28 に「skills/list の URI をそのまま resources/read(skills/get)に渡して読める」、V29 に「toolsets が違う 2 接続で同じスキルの本文が混ざらない」を足した |
 | 5 | Sol | 採らなかった指摘 | なし | SSE の終了は既存の E2E(`skills=true` の `subscriptions/listen`)で固定済み |
 | 6 | Carbon(agy の gemini-4-carbon-high) | 利用枠の上限(429)で未実施 | 未実施 | 回復後に実施し、結果をこの表に追記する |

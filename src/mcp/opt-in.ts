@@ -3,7 +3,7 @@
  * (Portal がクエリを保持しない(P3 が落ちる)と分かったとき、作り直す場所を小さくするため。cto の条件)。
  *
  * フラグは環境変数にせず、接続 URL のクエリで決める(ADR 0008)。既定は無効。
- * 不正な値・綴り違い・重複は QueryError(api-handler が 400 にする)。関係のないクエリは無視する。
+ * 不正な値・決めた綴りの表記ゆれ・重複は QueryError(api-handler が 400 にする)。関係のないクエリは無視する。
  */
 import { QueryError } from "../errors";
 
@@ -17,15 +17,21 @@ const SKILLS_KEY = "skills";
 /** 小文字にして `_` `-` と空白を除く(registry.ts の綴り違いの判定と同じ正規化)。 */
 const squash = (key: string) => key.toLowerCase().replace(/[_\-\s]/g, "");
 
+/** 決めた綴り(正規化後)。`skill` `skills` の表記ゆれ(`SKILLS` `skill_s` `skill-s` など)だけを綴り違いとみなす。 */
+const SKILLS_SPELLINGS = new Set(["skill", "skills"]);
+
+/** `skills` そのものではなく、正規化すると決めた綴りに一致するキー。無関係のキー(`enable_skills` `skillset` など)は含めない。 */
+const isSkillsMisspelling = (key: string): boolean =>
+  key !== SKILLS_KEY && SKILLS_SPELLINGS.has(squash(key));
+
 /**
- * `skill` `Skills` `skils` `enable_skills` のように、正規化すると `skil` を含む未知のキーは QueryError にする。
- * 無視すると、有効にしたつもりで黙って無効のまま接続してしまう。
+ * 決めた綴りの表記ゆれ(`skill` `Skills` `SKILLS` `skill_s`)は QueryError にする。
+ * 無視すると、有効にしたつもりで黙って無効のまま接続してしまう。関係のないキーは無視する。
  */
 function rejectMisspelledKeys(params: URLSearchParams): void {
   for (const key of new Set(params.keys())) {
-    if (key === SKILLS_KEY) continue;
-    if (squash(key).includes("skil")) {
-      throw new QueryError(`クエリのキー "${key}" は綴り違いの疑い。正しいキーは "${SKILLS_KEY}"`);
+    if (isSkillsMisspelling(key)) {
+      throw new QueryError(`クエリのキー "${key}" は綴り違い。正しいキーは "${SKILLS_KEY}"`);
     }
   }
 }

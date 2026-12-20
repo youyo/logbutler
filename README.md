@@ -88,9 +88,9 @@ MCP クライアント(Portal など)
 
 ### スキル(MCP の Skills extension。opt-in)
 
-Logbutler のツールを上手に使うための手順書(スキル。日本語)を、MCP の Skills extension(SEP-2640、`io.modelcontextprotocol/skills`)で配る。**既定は無効**で、接続 URL に `skills=true` を付けたときだけ配る(例 `/mcp?skills=true`、`/mcp?toolsets=issue,meta&skills=true`)。クエリが無ければ、capability も resources も広告しない。`skills` の値が `true` / `false` 以外・重複・綴り違い(`skill` `Skills` など)は 400 `invalid_query`。詳細は ADR 0023。
+Logbutler のツールを上手に使うための手順書(スキル。日本語)を、MCP の Skills extension(SEP-2640、`io.modelcontextprotocol/skills`)で配る。**既定は無効**で、接続 URL に `skills=true` を付けたときだけ配る(例 `/mcp?skills=true`、`/mcp?toolsets=issue,meta&skills=true`)。クエリが無ければ、capability も resources も広告しない。`skills` の値が `true` / `false` 以外・重複・綴りの表記ゆれ(`skill` `Skills` など)は 400 `invalid_query`。詳細は ADR 0023。
 
-綴り違いの 400 は意図した非互換: 正規化(小文字にして `_` `-` 空白を除く)すると `skil` を含むのに、正確に `skills` でないキー(`skill`・`SKILLS`・`skills[]` など)は、無視せず 400 にする。すでに `skill` などを URL に付けている接続は、`skills` に直すまで 400 になる。
+綴り違いの 400 は意図した非互換: 正規化(小文字にして `_` `-` 空白を除く)すると `skill` か `skills` に一致するのに、正確に `skills` でないキー(`skill`・`SKILLS`・`skill_s` など)は、無視せず 400 にする。すでにこれらのキーを URL に付けている接続は、`skills` に直すまで 400 になる。`enable_skills` `skillset` `skills[]` などの無関係のキーは無視する(有効にもならない)。
 
 | スキル | 作業 | 配る条件(必須のツール) |
 |---|---|---|
