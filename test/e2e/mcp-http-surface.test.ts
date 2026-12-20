@@ -3,6 +3,8 @@
  *
  * ハンドラを agents の `createMcpHandler` から @modelcontextprotocol/server 自身の `createMcpHandler` へ移したときに、
  * 移行前と同じ応答になることを確かめるためのテスト。移行前(main)の実測値をそのまま期待値にしている。
+ * 例外は SDK 2.6.0 への更新(ADR 0022 の 2026-12-21 の追記)で文書化された変更だけ: 405 に `Allow: POST` が付く
+ * (server 2.4.0 の CHANGELOG、PR #3002)。
  *
  * - OPTIONS と未認証の要求は OAuthProvider が apiHandler より前に答える(ハンドラの差は出ない)。
  * - 認証済みの要求は apiHandler に届く。ハンドラの応答には固定の CORS ヘッダー(`MCP_CORS`)が付き、
@@ -155,7 +157,7 @@ describe("OPTIONS と未認証は OAuthProvider が答える(ハンドラに届�
 
 describe("認証済みの GET / DELETE / PUT は 405(ステートレス。セッション操作はない)", () => {
   for (const method of ["GET", "DELETE", "PUT"]) {
-    it(`${method} は 405 Method not allowed と固定の CORS ヘッダー`, async () => {
+    it(`${method} は 405 Method not allowed と固定の CORS ヘッダーと Allow: POST`, async () => {
       const res = await worker.fetch(MCP_URL, {
         method,
         headers: {
@@ -166,7 +168,8 @@ describe("認証済みの GET / DELETE / PUT は 405(ステートレス。セッ
       });
       expect(res.status).toBe(405);
       expect(res.headers.get("Content-Type")).toBe("application/json");
-      expect(corsOf(res)).toEqual(MCP_CORS);
+      // SDK 2.4.0 から、非 POST への 405 に `Allow: POST` が付く(CHANGELOG、PR #3002。ADR 0022 の 2026-12-21 の追記)。
+      expect(corsOf(res)).toEqual({ ...MCP_CORS, allow: "POST" });
       expect(await res.json()).toEqual(METHOD_NOT_ALLOWED);
     });
   }

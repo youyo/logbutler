@@ -13,7 +13,7 @@ Logbutler(Backlog 用 Remote MCP サーバー。Cloudflare Workers + KV + Hono)�
 - **Durable Objects / McpAgent は使わない**。MCP はステートレス(`createMcpHandler`)。
 - **Backlog のトークンは grant の `props` にだけ置く**。ログ・エラーメッセージ・別の KV キー・MCP の応答に出さない。
 - **Backlog API はモックのみ**。unit / e2e テストで実 Backlog に通信しない(`test/helpers/mock-fetch.ts` は未登録の宛先への通信を例外にする)。**例外は `mise run test:live`(`test/live/`)だけ**で、デプロイ済み Worker と実 Backlog に通信し、`LOGBUTLER_LIVE_PROJECT_KEY` のプロジェクトに書き込む。`mise run test` / CI には含めず、ユーザーの許可があるときだけ実行する。トークンは出力・エラーに出さない。
-- 依存は公開から 2 週間以上たった正確なバージョンに固定する(`^` `~` を使わない)。`wrangler.jsonc` の `compatibility_date` も、固定した workerd が対応する日付まで。
+- 依存は公開から 2 週間以上たった正確なバージョンに固定する(`^` `~` を使わない)。`wrangler.jsonc` の `compatibility_date` も、固定した workerd が対応する日付まで。例外: @modelcontextprotocol/server と core の 2.6.0(ADR 0022、2026-12-21)。この 1 回限りで、前例にしない。
 - コミット・push・PR・リモート作成・デプロイは、ユーザーの指示があるときだけ。
 
 ## 出力規約(logvalet 互換)
@@ -73,4 +73,4 @@ test/unit/  test/e2e/  test/helpers/(tool-call.ts: 実クライアント + モ�
 ## API の確認
 
 このリポジトリの OAuth / MCP の API 名は記憶でなく `node_modules` の `.d.ts` と docs で確認する:
-`node_modules/@cloudflare/workers-oauth-provider/docs/`、`node_modules/agents/docs/mcp-servers.md`。
+`node_modules/@cloudflare/workers-oauth-provider/docs/`、`node_modules/@modelcontextprotocol/server/dist/*.d.mts`(`/mcp` のハンドラ `createMcpHandler` と McpServer。ADR 0021。`agents` は段 2 で依存から外した)。
