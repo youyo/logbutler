@@ -120,13 +120,19 @@ describe("E2E 12-1b: 2026-07-28 レーンの read_only", () => {
 describe("E2E 12-1c: subscriptions/listen を受けても要求が待ち続けない", () => {
   // tools.listChanged を広告すると、SDK は subscriptions/listen に終わらない SSE を返す。apiHandler は POST の応答を
   // 読み切る(Backlog 401 の変換のため)ので、応答が返らなくなる。Logbutler は一覧の変更を通知しない(ステートレス)。
-  const withinFiveSeconds = <T>(p: Promise<T>) =>
-    Promise.race([
-      p,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("5 秒以内に応答が返らない")), 5_000),
-      ),
-    ]);
+  const withinFiveSeconds = async <T>(p: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        p,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("5 秒以内に応答が返らない")), 5_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   it("subscriptions/listen の応答が 5 秒以内に返り、本文も読み切れる。Backlog は呼ばれない", async () => {
     const { token, calls } = await loggedIn();
@@ -176,7 +182,7 @@ describe("E2E 12-1c: subscriptions/listen を受けても要求が待ち続け�
     const capabilities = (rpc.result as { capabilities?: { tools?: { listChanged?: boolean } } })
       ?.capabilities;
     expect(capabilities?.tools).toBeDefined();
-    expect(capabilities?.tools?.listChanged).not.toBe(true);
+    expect(capabilities?.tools?.listChanged).toBe(false);
   });
 
   it("server/discover は tools.listChanged を広告しない", async () => {
@@ -185,7 +191,7 @@ describe("E2E 12-1c: subscriptions/listen を受けても要求が待ち続け�
     const capabilities = (rpc.result as { capabilities?: { tools?: { listChanged?: boolean } } })
       ?.capabilities;
     expect(capabilities?.tools).toBeDefined();
-    expect(capabilities?.tools?.listChanged).not.toBe(true);
+    expect(capabilities?.tools?.listChanged).toBe(false);
   });
 });
 
