@@ -352,17 +352,17 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 
 - 出典: [ADR 0023](adr/0023-skills-over-mcp.md)(未検証の前提 2)
 - 目的: Portal が Skills extension を中継し、URI にサーバー ID が前置きされて見えること。Claude Code で使えること。
-- 手順: (1) Portal に `https://<domain>/mcp?skills=true` を登録する(P3 と同じ手順)。(2) Claude Code(v2.1.347 以降)から claude.ai のコネクタ経由で Portal につなぎ、`/mcp` で Logbutler を選んで「View skills」に 4 本が出るかを見る。(3) 各スキルの URI(`skill://<サーバー ID>/guide/SKILL.md` の形か)を記録する。(4) `/<サーバー名>:guide` などで 1 本を呼び、本文が読めることを確かめる。(5) Workers Logs に `skills_warning` が出ていないかを見る(出ていれば `skill` の値だけを記録する)。
-- 期待結果: 4 本が見え、URI にサーバー ID が前置きされている。本文が読める。
-- 結果: 見えた本数 [ ] ／ URI の形 [ ] ／ 呼び出し [ OK / NG ] ／ `skills_warning` [ ] ／ メモ:
+- 手順: (1) Portal に `https://<domain>/mcp?skills=true` を登録する(P3 と同じ手順)。(2) Claude Code(v2.1.347 以降)から claude.ai のコネクタ経由で Portal につなぎ、`/mcp` で Logbutler を選んで「View skills」に 4 本が出るかを見る。(3) 各スキルの URI(`skill://<サーバー ID>/guide/SKILL.md` の形か)を記録する。(4) `/<サーバー名>:guide` などで 1 本を呼び、本文が読めることを確かめる。(5) Workers Logs に `skills_warning` が出ていないかを見る(出ていれば `skill` の値だけを記録する)。(6) Portal 経由で `skills/list` が返した URI を、書き換えずにそのまま `resources/read`(または `skills/get`)に渡して読めることを確かめる(サーバー ID の前置きが往復で壊れないか)。(7) 通知の確認: my-work のスキルが `logbutler_notification_list` / `logbutler_notification_count` を呼んだあと、Backlog の画面で通知が未読のままであること(Logbutler は既読にする API を呼ばない。スキルの本文はこの前提を断定せず「読み取り専用のツール」と書いている)。
+- 期待結果: 4 本が見え、URI にサーバー ID が前置きされている。本文が読める。URI の往復で読める。通知が既読にならない。
+- 結果: 見えた本数 [ ] ／ URI の形 [ ] ／ URI の往復 [ OK / NG ] ／ 通知が未読のまま [ OK / NG ] ／ 呼び出し [ OK / NG ] ／ `skills_warning` [ ] ／ メモ:
 
 ### V29 toolsets / read_only を付けた接続での出し分けが、Portal 経由でも同じに見えるか
 
 - 出典: [ADR 0023](adr/0023-skills-over-mcp.md)(未検証の前提 3)
 - 目的: 出し分けは接続 URL で決まる。Portal がスキルを接続ごとに取り直すか、キャッシュ(`ttlMs` 1 時間、`cacheScope: private`)を守るかを確かめる。
-- 手順: Portal に `https://<domain>/mcp?skills=true&read_only=true` を別のサーバーとして登録し、V28 と同じ手順でスキルを見る。`toolsets=issue` でも行う。
-- 期待結果: `read_only=true` では guide・my-work・issue-investigate の 3 本(issue-create が無い)。`toolsets=issue` では guide・issue-investigate の 2 本で、guide の末尾に「この接続で使えないツール」の節がある。
-- 結果: `read_only=true` [ ] ／ `toolsets=issue` [ ] ／ メモ:
+- 手順: Portal に `https://<domain>/mcp?skills=true&read_only=true` を別のサーバーとして登録し、V28 と同じ手順でスキルを見る。`toolsets=issue` でも行う。さらに、`toolsets` が違う 2 つの接続(例 `toolsets=issue` と `toolsets` なし)を同じ Portal に登録し、同じスキル(guide)の本文を読み比べる。
+- 期待結果: `read_only=true` では guide・my-work・issue-investigate の 3 本(issue-create が無い)。`toolsets=issue` では guide・issue-investigate の 2 本で、guide の末尾に「この接続で使えないツール」の節がある。`toolsets` が違う 2 つの接続で、同じスキルの本文が混ざらない(`toolsets=issue` の guide にだけ「使えないツール」の節がある)。
+- 結果: `read_only=true` [ ] ／ `toolsets=issue` [ ] ／ 2 接続で本文が混ざらない [ OK / NG ] ／ メモ:
 
 ---
 

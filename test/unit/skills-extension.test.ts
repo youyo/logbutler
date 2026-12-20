@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseToolConfig } from "../../src/mcp/registry";
 import { createMcpServer, type McpServerDeps } from "../../src/mcp/server";
 import { ALL_TOOLS } from "../../src/mcp/tools";
-import { logSkillsWarning, SKILLS_CACHE_HINT } from "../../src/skills/extension";
+import { cachedEntry, logSkillsWarning, SKILLS_CACHE_HINT } from "../../src/skills/extension";
 import { fakeClient, rpcTo } from "../helpers/mcp";
 
 afterEach(() => vi.restoreAllMocks());
@@ -146,5 +146,53 @@ describe("警告のログ(値を出さない)", () => {
       { event: "skills_warning", skill: "guide" },
       { event: "skills_warning" },
     ]);
+  });
+});
+
+describe("entry のキャッシュ(cachedEntry)", () => {
+  type Entry = Parameters<typeof cachedEntry>[0] extends Map<string, Promise<infer T>> ? T : never;
+  const entry = (name: string) => ({ name }) as unknown as Entry;
+  const deferred = () => {
+    let reject!: (e: Error) => void;
+    const promise = new Promise<Entry>((_, rej) => {
+      reject = rej;
+    });
+    return { promise, reject };
+  };
+
+  it("成功した Promise は同じキーで再利用する", async () => {
+    const cache = new Map<string, Promise<Entry>>();
+    const create = vi.fn(async () => entry("a"));
+    const first = cachedEntry(cache, "a", create, 4);
+    const second = cachedEntry(cache, "a", create, 4);
+    expect(second).toBe(first);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("失敗した Promise は消して、次の要求で作り直す", async () => {
+    const cache = new Map<string, Promise<Entry>>();
+    const failing = deferred();
+    const p = cachedEntry(cache, "a", () => failing.promise, 4);
+    failing.reject(new Error("boom"));
+    await expect(p).rejects.toThrow("boom");
+    expect(cache.has("a")).toBe(false);
+    const again = cachedEntry(cache, "a", async () => entry("a"), 4);
+    await expect(again).resolves.toEqual(entry("a"));
+  });
+
+  it("上限での全消しのあと同じキーが再登録されたとき、古い Promise の失敗で新しいエントリーを消さない", async () => {
+    const cache = new Map<string, Promise<Entry>>();
+    const old = deferred();
+    const oldP = cachedEntry(cache, "a", () => old.promise, 1);
+    // 上限(1)に達しているので、別のキーの登録で全消しされる。
+    cachedEntry(cache, "b", async () => entry("b"), 1);
+    // 同じキーが再登録される(新しい Promise)。
+    const fresh = cachedEntry(cache, "a", async () => entry("a2"), 1);
+    expect(fresh).not.toBe(oldP);
+    // 古い Promise が失敗しても、新しいエントリーは残る。
+    old.reject(new Error("late failure"));
+    await expect(oldP).rejects.toThrow("late failure");
+    await Promise.resolve();
+    expect(cache.get("a")).toBe(fresh);
   });
 });

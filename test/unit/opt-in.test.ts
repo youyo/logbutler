@@ -51,8 +51,16 @@ describe("parseOptIn: skills", () => {
     "skills-enabled",
     "enable_skills",
     "skillsets",
+    "skills[]",
+    "skills.enabled",
   ])("綴り違い %s=true は QueryError(黙って無効にしない)", (key) => {
-    expect(() => parse(`?${key}=true`)).toThrow(QueryError);
+    expect(() => parse(`?${encodeURIComponent(key)}=true`)).toThrow(QueryError);
+  });
+
+  it("正確に skills でないキー(SKILLS=true・skills[]=true)は有効化せず、400 にする", () => {
+    for (const q of ["?SKILLS=true", "?skills[]=true", "?skills%5B%5D=true"]) {
+      expect(() => parse(q)).toThrow(QueryError);
+    }
   });
 
   it("綴り違いのメッセージは正しいキーを示す", () => {

@@ -44,15 +44,32 @@ export function logSkillsWarning(warning: SkillWarning): void {
 const ENTRY_CACHE_LIMIT = 64;
 const entryCache = new Map<string, Promise<Skill>>();
 
-function entryOf(selected: SelectedSkill): Promise<Skill> {
-  const cached = entryCache.get(selected.markdown);
+/**
+ * key ごとに Promise をキャッシュする。上限に達したら全部捨てる。失敗した Promise は残さない(次の要求で作り直す)。
+ * 上限での全消し → 同じキーの再登録 → 古い Promise の失敗、の順で新しいエントリーを消さないよう、
+ * 消すのは「いまのエントリーが自分のとき」だけ。
+ */
+export function cachedEntry(
+  cache: Map<string, Promise<Skill>>,
+  key: string,
+  create: () => Promise<Skill>,
+  limit: number = ENTRY_CACHE_LIMIT,
+): Promise<Skill> {
+  const cached = cache.get(key);
   if (cached) return cached;
-  if (entryCache.size >= ENTRY_CACHE_LIMIT) entryCache.clear();
-  const created = skillEntry(selected.doc.name, { "SKILL.md": selected.markdown });
-  // 失敗した Promise は残さない(次の要求で作り直す)。
-  created.catch(() => entryCache.delete(selected.markdown));
-  entryCache.set(selected.markdown, created);
+  if (cache.size >= limit) cache.clear();
+  const created = create();
+  created.catch(() => {
+    if (cache.get(key) === created) cache.delete(key);
+  });
+  cache.set(key, created);
   return created;
+}
+
+function entryOf(selected: SelectedSkill): Promise<Skill> {
+  return cachedEntry(entryCache, selected.markdown, () =>
+    skillEntry(selected.doc.name, { "SKILL.md": selected.markdown }),
+  );
 }
 
 const skillMdUri = (name: string) => `skill://${name}/SKILL.md`;
