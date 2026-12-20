@@ -170,6 +170,38 @@ describe("E2E 12-2: ヘッダーと本文の不一致は拒否される(request-
   });
 });
 
+describe("E2E 12-2b: SDK 2.6.0 で変わった 2026-07-28 レーンの応答(ADR 0022 の 2026-12-21 の追記)", () => {
+  // server 2.6.0 の CHANGELOG(PR #3209): createMcpHandler は Events を提供しなくても events/* に Mcp-Name を要求する。
+  it("events/subscribe に Mcp-Name がないと 400 / -32020", async () => {
+    const { token, calls } = await loggedIn();
+    const res = await modernRequest(token, "events/subscribe", { name: "x", arguments: {} });
+    expect(res.status).toBe(400);
+    expect((await errorBody(res)).error?.code).toBe(-32020);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("Mcp-Name つきの events/subscribe は 404 / -32601(Events はまだ提供しない)", async () => {
+    const { token, calls } = await loggedIn();
+    const res = await modernRequest(
+      token,
+      "events/subscribe",
+      { name: "x", arguments: {} },
+      { headers: { "Mcp-Name": "x" } },
+    );
+    expect(res.status).toBe(404);
+    expect((await errorBody(res)).error?.code).toBe(-32601);
+    expect(calls).toHaveLength(0);
+  });
+
+  // server 2.6.0 の CHANGELOG(PR #2492): spec のメソッドの params がスキーマに合わなければ -32603 ではなく -32602。
+  it("tools/list の cursor が文字列でなければ -32602 Invalid params", async () => {
+    const { token, calls } = await loggedIn();
+    const res = await modernRequest(token, "tools/list", { cursor: 123 });
+    expect((await readRpc(res)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("E2E 12-3: 旧版レーン(initialize あり)も動く", () => {
   async function legacyFlow(version: string) {
     const { token, calls } = await loggedIn();
