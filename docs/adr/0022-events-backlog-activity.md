@@ -321,11 +321,11 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - `backlog.activity` の `scope` に `space` を加える。`space` のときは `project_keys` を受け付けない(指定されたら `argument_error`)。`categories` と `activity_type_ids` は project と同じ。
 - `GET /api/v2/space/activities` を、本人のトークンで `order=desc` で読む(activityTypeId[] で絞り、Backlog が絞らずに返しても外の種類は配らない)。走査・順序違反で閉じる・最新の ID が位置より小さいときはログだけ・truncated・403/404・429・締め切り・ログは project と同じ規則。
 - cursor の位置は 1 つ(取得元 `space`)。束縛(space と利用者のハッシュ)と正規化した arguments は同じで、scope が違えば arguments が違うので、project の cursor と space の cursor は互いに拒否する(E2E で固定)。
-- eventId: プロジェクトのあるアクティビティは `<space>:activity:<project id>:<activity id>` のまま(project と同じ ID になるので、クライアントは重複を除ける)。プロジェクトを持たないもの(type 25・26 のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。プロジェクトは各アクティビティの `project`(id と projectKey を検証)から取り、無ければ `project_key`・課題キー・URL を組み立てない(unit で固定)。
+- eventId: プロジェクトのあるアクティビティは `<space>:activity:<project id>:<activity id>` のまま(project と同じ ID になるので、クライアントは重複を除ける)。プロジェクトを持たないもの(type 25・26 のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。プロジェクトは各アクティビティの `project`(id と projectKey を検証)から取り、無ければ `project_key`・課題キー・URL を組み立てない(unit で固定)。**PR #18 のレビューで変更**: space の eventId にするのは表の種類(25・26)で `project` が無いものだけで、それ以外で `project` が欠けた・壊れたものは配らない(下の「PR #18 のレビュー後の修正」)。
 - 予算: プロジェクトの解決は無い。開始時の check 3(「今から」なら 1)+ 通常 (C − 1) × 3 = C × 3 = 90(`spaceActivityCallBreakdown`)。
 
 ### PR #18 のレビュー後の修正(2026-12-21)
-- `project` の扱いを分けた(`spaceActivityEvents`、`src/events/activity-payload.ts`)。プロジェクトを持たない正当な種類は表(`PROJECTLESS_ACTIVITY_TYPES` = 25・26。プロジェクトグループの追加・削除)で決め、`project` が無いときだけ `<space>:activity:space:<id>` で配る。それ以外の種類で `project` が欠けている・壊れているもの(表の種類で `project` が付いていて壊れているものも)は配らず、診断ログに件数だけ(`invalid_project`)を出し、その check に `truncated: true` を付ける。`project` を検証できれば、表の種類でもプロジェクトの eventId にする。表の種類で実データに `project` が付かないかは未検証(V28)。
+- `project` の扱いを分けた(`spaceActivityEvents`、`src/events/activity-payload.ts`)。プロジェクトを持たない正当な種類は表(`PROJECTLESS_ACTIVITY_TYPES` = 25・26。プロジェクトグループの追加・削除)で決め、`project` が無いときだけ `<space>:activity:space:<id>` で配る。それ以外の種類で `project` が欠けている・壊れているもの(表の種類で `project` が付いていて壊れているものも)は配らず、診断ログに件数だけ(`invalid_project`)を出し、その check に `truncated: true` を付ける。`project` を検証できれば、表の種類でもプロジェクトの eventId にする。表の種類で実データに `project` が付かないかは未検証(V28 の手順 (4))。
 - 同じアクティビティを `scope=project` と `scope=space` で取ったとき、eventId と payload が一致することを unit で固定した。
 - README とイベントの description に、参加していないプロジェクトのメタデータ(project_key・issue_key・種類・利用者 ID・Wiki の id・リポジトリ名・URL)が届く可能性があること(未検証)と、忙しいスペースでは `truncated` が常に付き、最近のイベントの観測であって全件の同期ではないことを書いた(E2E で文言を確かめる)。
 - E2E を足した: space の 429(stream を終わらせず、待ちの間は呼ばない)、忙しいスペースの truncated(読み残した古い側は次の check でも配らない)、`project` の欠けた項目を配らずに truncated と件数のログ。
