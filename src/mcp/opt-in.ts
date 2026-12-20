@@ -17,21 +17,29 @@ export interface OptIn {
 /** opt-in のキー → OptIn の項目。キーを足すときは、ここに 1 行足す。 */
 const OPT_IN_KEYS = { events: "events" } as const satisfies Record<keyof OptIn, string>;
 
-/** 小文字にして `_` `-` 空白を除く(`Events` `event-s` を同じ綴りとして扱う)。 */
+/** 小文字にして `_` `-` 空白を除く(registry.ts の toolsets / read_only の綴り違いの判定と同じ正規化)。 */
 const squash = (key: string) => key.toLowerCase().replace(/[_\-\s]/g, "");
 
-/** 綴り違いとみなす接頭辞(squash 後)。`event` `events_enabled` など。 */
-const MISSPELLING_PREFIXES: Readonly<Record<string, string>> = { event: OPT_IN_KEYS.events };
+/**
+ * 綴り違いとみなす綴り(squash 後) → 正しいキー。決めた綴りとの一致だけを見る(cto 決裁 第 5 報)。
+ * `event` で始まるだけのキー(`events_enabled` `eventsource` など)は、関係のないクエリとして無視する(ADR 0008)。
+ */
+const MISSPELLINGS: Readonly<Record<string, string>> = {
+  event: OPT_IN_KEYS.events,
+  events: OPT_IN_KEYS.events,
+};
+
+/** `key` が opt-in のキーの綴り違いなら正しいキーを返す。正しいキーそのもの・関係のないキーは undefined。 */
+export function misspelledOptInKey(key: string): string | undefined {
+  if ((Object.values(OPT_IN_KEYS) as string[]).includes(key)) return undefined;
+  return MISSPELLINGS[squash(key)];
+}
 
 function rejectMisspelledKeys(params: URLSearchParams): void {
-  const exact = new Set<string>(Object.values(OPT_IN_KEYS));
   for (const key of new Set(params.keys())) {
-    if (exact.has(key)) continue;
-    const squashed = squash(key);
-    for (const [prefix, intended] of Object.entries(MISSPELLING_PREFIXES)) {
-      if (squashed.startsWith(prefix)) {
-        throw new QueryError(`クエリのキー "${key}" は綴り違いの疑い。正しいキーは "${intended}"`);
-      }
+    const intended = misspelledOptInKey(key);
+    if (intended !== undefined) {
+      throw new QueryError(`クエリのキー "${key}" は綴り違い。正しいキーは "${intended}"`);
     }
   }
 }

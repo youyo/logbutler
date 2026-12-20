@@ -212,6 +212,16 @@ function defaultLog(entry: Record<string, unknown>): void {
   console.log(JSON.stringify(entry));
 }
 
+/**
+ * 購読の状態が無いときのエラー。stream が終わる種類(SDK の TERMINAL_KINDS: forbidden / notFound / unsupported)にする。
+ * 終わらない種類だと、締め切りのタイマーも無いまま間隔ごとにエラーを出し続けるため(cto 決裁 第 5 報)。
+ */
+export function missingSubscriptionState(): EventsError {
+  return new EventsError("unsupported", "Subscription state is missing. Subscribe again.", {
+    reason: "missing_state",
+  });
+}
+
 export function createEventsExtension(deps: EventsDeps): EventsExtension {
   const now = deps.now ?? (() => Date.now());
   const log = deps.log ?? defaultLog;
@@ -279,8 +289,8 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
 
   function stateOf(subscriptionId: string): StreamState {
     const state = states.get(subscriptionId);
-    // onSubscribe が必ず先に走る(SDK の open)。無ければ実装の誤り。
-    if (!state) throw new EventsError("resourceExhausted", "Subscription state is missing.");
+    // onSubscribe が必ず先に走る(SDK の open)。無ければ実装の誤りなので、stream を終わらせる種類にする。
+    if (!state) throw missingSubscriptionState();
     return state;
   }
 

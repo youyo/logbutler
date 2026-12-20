@@ -31,11 +31,22 @@ describe("parseOptIn(/mcp の URL クエリの opt-in。ADR 0008 / 0022)", () =>
     expect(() => parseOptIn(url("?events=true&events=false"))).toThrow(QueryError);
   });
 
-  it.each(["?event=true", "?Events=true", "?EVENTS=true", "?events_enabled=true", "?event-s=true"])(
-    "綴り違い %s は QueryError で、正しいキーを示す",
+  it.each([
+    "?event=true",
+    "?Events=true",
+    "?EVENTS=true",
+    "?Event=true",
+    "?event-s=true",
+    "?EVENT_S=true",
+  ])("綴り違い %s は QueryError で、正しいキーを示す", (query) => {
+    expect(() => parseOptIn(url(query))).toThrow(QueryError);
+    expect(() => parseOptIn(url(query))).toThrow(/events/);
+  });
+
+  it.each(["?events_enabled=true", "?eventsource=x", "?event_id=1", "?eventual=true"])(
+    "決めた綴り(event / events の表記ゆれ)と一致しないキー %s は、event で始まっても無視する(ADR 0008)",
     (query) => {
-      expect(() => parseOptIn(url(query))).toThrow(QueryError);
-      expect(() => parseOptIn(url(query))).toThrow(/events/);
+      expect(parseOptIn(url(query))).toEqual({ events: false });
     },
   );
 

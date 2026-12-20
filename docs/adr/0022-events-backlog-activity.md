@@ -230,7 +230,7 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - **notification の並び(Sol 1)**: 公式の説明(https://developer.nulab.com/docs/backlog/api/2/get-notification/ と日本語版 https://developer.nulab.com/ja/docs/backlog/api/2/get-notification/)には、`order` が `asc` / `desc` で既定が `desc` とあるだけで、**何を基準に並べるかは書かれていない**。そこで次のようにした。
   - 要求には `order=desc` を明示する。
   - ページの中で ID が降順でなければ、次のページ(`maxId` = そのページの最小の ID)へは進まない。取れた分は配り、位置は見た最大の ID へ進め、続きを読むはずだった(新着があり満杯の)ページなら `truncated: true` を付ける。崩れた箇所の数は診断ログ(`out_of_order`)にだけ出す。
-  - 「今から」は `order=desc` の先頭 1 件(`count=1`)の ID で決める。
+  - 「今から」は `order=desc` の 1 ページ(100 件)を読んで、その最大の ID で決める(呼び出しは 1 回。先頭が最大とは限らないため。cto 決裁 第 5 報で、先頭 1 件から改めた)。
 - **予算の数え直し(Sol 2)**: 次は SDK 2.6.0 のソースで確かめた(`node_modules/@modelcontextprotocol/server/dist/ext/events/index.mjs`)。
   - 開始時の check は `StreamSet.open` の中で即時に 1 回(:1946)。
   - 次の check は、前の check が終わってから `#scheduleCheck` が間隔ぶんの setTimeout を置く(:2042-2048、`#check` の最後で次を予約 :2074)。check は重ならない(E2E で固定)。`hasMore` を返さないので、即時の再 check は無い(:1849 の `pagesOn`)。
@@ -286,4 +286,17 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   5. 配信の保証の明記 → 採用(README と本 ADR)
   6. 読み切らずに流す判定の E2E → 採用
 - **Carbon**(agy の Carbon モデル): 利用枠の上限で未実施。回復後に実施し、採否をここに追記する。
+
+### cto 決裁 第 5 報(2026-12-21、PR #17 の最終技術レビュー。条件付き承認)
+- **lead の判断 4 点を承認**:
+  - stream の中の 401・締め切り・予算切れ・連続エラーは、terminated を送らずに `server.close()` で切る。第 1 報で「staging で決める」とした点の結論。`forbidden` で終えると Portal が購読を恒久に終えるおそれがあり、切断なら cursor での再接続に任せられるため(Portal が実際に再接続するかは rollout の確認リスト)。
+  - activity で最新の ID が位置より小さいとき(削除など)は、閉じずに診断ログ(`behind_position`)だけに出す。第 3 報の「位置より後ろへ戻ったら閉じる」を、**この場合に限って**上書きする。ページの中・ページ間の順序違反は、従来どおり配らずに閉じる。
+  - `argument_error` は -32602(invalidParams)で返し、`data.code` に `argument_error` を入れる。
+  - `callBudgetOverride` はコードの引数(テストで予算切れの経路を通すため)。本番は既定のまま(式の値)で、環境変数にはしない。
+- **マージ前の修正**(この追記の時点で対応済み):
+  - notification の「今から」を、1 ページ読んで最大の ID にした(上の「レビュー後の修正」)。予算の式は変わらない。
+  - opt-in の綴り違いは、決めた綴り(squash して `event` / `events`)との一致だけを 400 にする。`event` で始まるだけのキー(`events_enabled` など)は無視する(ADR 0008)。判定は `src/mcp/opt-in.ts` の `misspelledOptInKey` にまとめた(#16 の skills も同じ扱い)。
+  - 購読の状態が無いとき(SDK の順序では起きないはず)は、stream が終わる種類(`unsupported`)の EventsError にする(`missingSubscriptionState`)。
+- **足したテスト**: 1 回の check が 100 件を超えて返したとき(250 件)、activity・notification とも全件が届く(E2E)。別の利用者の cursor は Backlog を呼ぶ前に拒否する(unit は `test/unit/events-cursor.test.ts` の「利用者(space)が違う」、E2E を追加)。
+- **マージの前提(変えない)**: P3、V29、Carbon のレビュー、修正後の head で CI と verifier が通ること、Sol の再確認、#16 のあとの rebase は衝突の解消だけ、利用者のマージの承認。
 

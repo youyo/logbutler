@@ -88,7 +88,7 @@ export function activityCallBreakdown(
   };
 }
 
-/** notification の内訳。initial は「今から」なら 1(order=desc の先頭)、cursor があればページ上限。 */
+/** notification の内訳。initial は「今から」なら 1(order=desc の 1 ページを読んで最大の ID)、cursor があればページ上限。 */
 export function notificationCallBreakdown(input: EventsRuntimeOptions): CallBreakdown {
   const perCheck = NOTIFICATION_MAX_PAGES_PER_CHECK;
   const regular = (maxChecks(input.maxLifetimeMs, input.checkIntervalMs) - 1) * perCheck;

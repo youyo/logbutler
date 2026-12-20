@@ -765,7 +765,7 @@ describe("E2E: 終わらせ方・予算・並び・ログ(PR #17 のレビュー
     calls.filter((c) => c.url.startsWith(`${API}/notifications`));
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  it("notification は order=desc を明示して取り、「今から」は先頭 1 件で決める", async () => {
+  it("notification は order=desc を明示して取り、「今から」は 1 ページ読んで最大の ID で決める", async () => {
     const token = await login();
     const { s, handlers } = fakeBacklog();
     s.notifications.push(note(7));
@@ -776,7 +776,7 @@ describe("E2E: 終わらせ方・予算・並び・ログ(PR #17 のレビュー
     const queries = notificationCalls(calls).map((c) => new URL(c.url).searchParams);
     expect(queries.length).toBeGreaterThan(1);
     for (const q of queries) expect(q.get("order")).toBe("desc");
-    expect(queries[0]?.get("count")).toBe("1");
+    expect(queries[0]?.get("count")).toBe("100");
   });
 
   it("ページの中で通知 ID が降順でなければ次のページへ進まず、取れた分を配り、truncated で欠落のおそれを知らせる", async () => {
@@ -990,5 +990,64 @@ describe("E2E: 終わらせ方・予算・並び・ログ(PR #17 のレビュー
     ]) {
       expect(all).not.toContain(secret);
     }
+  });
+});
+
+describe("E2E: 1 回の check が 100 件を超えて返したとき・別の利用者の cursor(cto 第 5 報)", () => {
+  const note = (id: number) => ({
+    id,
+    reason: 2,
+    created: "2026-12-20T05:06:07Z",
+    project: { projectKey: "PROJ" },
+    issue: { issueKey: "PROJ-1" },
+    comment: { id: 3 },
+    sender: { id: 5 },
+  });
+  const ids = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+
+  it("activity: 1 回の check で 250 件の新着が、欠けずに全件届く", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.activities.push(issueUpdated(100));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    await sub.until(isActive);
+    s.activities.push(...ids(101, 250).map(issueUpdated));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 350, 8_000);
+    const delivered = got.filter(isEvent).map((m) => m.params.data.activity_id as number);
+    expect(delivered).toEqual(ids(101, 250));
+    expect(got.some((m) => isActive(m) && m.params.truncated === true)).toBe(false);
+    expect(sub.closed).toBe(false);
+  });
+
+  it("notification: 1 回の check で 250 件の新着が、欠けずに全件届く", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.notifications.push(note(100));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    s.notifications.splice(0, s.notifications.length, ...ids(100, 251).reverse().map(note));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.notification_id === 350, 8_000);
+    const delivered = got.filter(isEvent).map((m) => m.params.data.notification_id as number);
+    expect(delivered).toEqual(ids(101, 250));
+    expect(got.some((m) => isActive(m) && m.params.truncated === true)).toBe(false);
+    expect(sub.closed).toBe(false);
+  });
+
+  it("別の利用者の cursor は、Backlog を呼ぶ前に invalidParams(-32602)で拒否する", async () => {
+    const alice = await login();
+    mockOutboundFetch(fakeBacklog().handlers);
+    const first = sse(await stream(alice, "backlog.notification", {}));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+    vi.restoreAllMocks();
+
+    const bob = await login(FAST, { myself: { id: 43, userId: "bob", name: "Bob" } });
+    const { calls } = mockOutboundFetch(fakeBacklog().handlers);
+    const res = await stream(bob, "backlog.notification", {}, { cursor: active.params.cursor });
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect((await readRpc(res)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
   });
 });

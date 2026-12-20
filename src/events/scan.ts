@@ -187,10 +187,15 @@ export async function latestActivityPosition<T extends IdItem>(
   return isValidId(latest?.id) ? latest.id : 0;
 }
 
-/** 「今から」の位置(notification): order=desc の先頭 1 件の ID(購読を始めたときに観測した位置)。無い・不正なら 0。 */
+/**
+ * 「今から」の位置(notification): 1 ページ(order=desc、100 件)を読んで、その最大の ID(購読を始めたときに観測した位置)。
+ * 先頭が最大とは限らない(並びの基準は公式に書かれていない)ので、先頭 1 件では決めない(cto 決裁 第 5 報)。
+ * 呼び出しは 1 回。無い・不正な ID だけなら 0。
+ */
 export async function latestNotificationPosition<T extends IdItem>(
   fetchPage: FetchPage<T>,
+  pageSize = 100,
 ): Promise<number> {
-  const [latest] = await fetchPage({ count: 1 });
-  return isValidId(latest?.id) ? latest.id : 0;
+  const batch = await fetchPage({ count: pageSize });
+  return batch.reduce((max, item) => (isValidId(item.id) ? Math.max(max, item.id) : max), 0);
 }

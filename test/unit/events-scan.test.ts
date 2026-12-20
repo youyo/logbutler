@@ -202,11 +202,14 @@ describe("scanNotifications(並びを仮定しない)", () => {
     expect(src.calls).toHaveLength(0);
   });
 
-  it("latestNotificationPosition: order=desc の先頭 1 件の ID(無ければ 0。不正な ID は 0 扱い)", async () => {
-    const src = listSource([9, 3, 4]);
+  it("latestNotificationPosition: 1 ページ(100 件)を読んで最大の ID(先頭が最大でなくても。無ければ 0。不正な ID は捨てる)", async () => {
+    const src = listSource([3, 9, 4]);
     expect(await latestNotificationPosition(src.fetchPage)).toBe(9);
-    expect(src.calls).toEqual([{ count: 1 }]);
+    expect(src.calls).toEqual([{ count: 100 }]);
     expect(await latestNotificationPosition(listSource([]).fetchPage)).toBe(0);
     expect(await latestNotificationPosition(async () => [{ id: Number.NaN }])).toBe(0);
+    expect(
+      await latestNotificationPosition(async () => [{ id: 5 }, { id: Number.NaN }, { id: 7 }]),
+    ).toBe(7);
   });
 });
