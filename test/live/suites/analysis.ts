@@ -446,7 +446,7 @@ export function analysisSuite(): void {
       });
       expect(dated.digest.activities.length).toBeGreaterThan(0);
       const byId = await client.ok("logbutler_user_activity", {
-        // 実行を重ねると活動が増え応答が上限を超えるため、サイズの安全網は外す(CLAUDE.md)
+        // 実行を重ねると活動が増え応答が上限を超えるため、サイズの安全網は外す(AGENTS.md)
         max_response_tokens: 0,
         user_id: String(meId),
         project: config.projectKey,
@@ -469,7 +469,7 @@ export function analysisSuite(): void {
       const { client, config, meId } = world();
       const main = need(created.main, "main");
       const p = await client.ok("logbutler_digest_unified", {
-        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(CLAUDE.md)
+        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(AGENTS.md)
         max_response_tokens: 0,
         since: ymd(-1),
         project_keys: config.projectKey,
@@ -478,14 +478,14 @@ export function analysisSuite(): void {
       expectEnvelope(p, "digest", "digest");
       expect((p.digest.issues as Any[]).length).toBeGreaterThan(0);
       const i = await client.ok("logbutler_digest_unified", {
-        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(CLAUDE.md)
+        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(AGENTS.md)
         max_response_tokens: 0,
         since: ymd(-1),
         issue_keys: main.key,
       });
       expect(JSON.stringify(i.digest.issues)).toContain(main.key);
       const u = await client.ok("logbutler_digest_unified", {
-        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(CLAUDE.md)
+        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(AGENTS.md)
         max_response_tokens: 0,
         since: ymd(-1),
         until: todayTokyo(),
@@ -495,14 +495,14 @@ export function analysisSuite(): void {
       expectEnvelope(u, "digest", "digest");
       const teams = await client.ok("logbutler_team_list", { no_members: true });
       const t = await client.ok("logbutler_digest_unified", {
-        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(CLAUDE.md)
+        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(AGENTS.md)
         max_response_tokens: 0,
         since: ymd(-1),
         team_ids: String(teams[0].id),
       });
       expectEnvelope(t, "digest", "digest");
       const due = await client.ok("logbutler_digest_unified", {
-        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(CLAUDE.md)
+        // 実行を重ねると課題が増え応答が上限を超えるため、サイズの安全網は外す(AGENTS.md)
         max_response_tokens: 0,
         since: ymd(-1),
         project_keys: config.projectKey,
