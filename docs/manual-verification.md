@@ -192,7 +192,7 @@ mise run verify:oauth -- $BASE/mcp --refresh-only                      # 保存�
 
 ### V15 設定チェックとログにトークンが出ないこと
 
-- 出典: [ADR 0010](adr/0010-startup-config-check.md)、CLAUDE.md の「トークンは grant の props にだけ置く」
+- 出典: [ADR 0010](adr/0010-startup-config-check.md)、AGENTS.md の「トークンは grant の props にだけ置く」
 - 手順:
   1. デプロイ直後に `curl -s -o /dev/null -w '%{http_code}\n' $BASE/healthz` と本文を確認する(secrets 投入前なら `503` と欠けた項目名、投入後は `200`)。
   2. V05 / V14 を実施したあと、Workers Logs(ダッシュボードまたは `mise run deploy:render` のあと `wrangler tail <Worker 名>`)で、`access_token` `refresh_token` `Bearer ` `client_secret` の文字列を検索する。
