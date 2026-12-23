@@ -128,6 +128,28 @@ export function withDeadline<C extends { request: (...args: never[]) => Promise<
   };
 }
 
+/** stream が閉じた(クライアントの切断・終了)あとで Backlog を呼ぼうとした。中断であって、Backlog の障害ではない。 */
+export class StreamClosedError extends Error {
+  constructor() {
+    super("The stream is closed");
+    this.name = "StreamClosedError";
+  }
+}
+
+/** 各 fetch の前に stream が閉じていないかを見る。閉じていたら Backlog を呼ばずに StreamClosedError。 */
+export function withStop<C extends { request: (...args: never[]) => Promise<unknown> }>(
+  client: C,
+  isStopped: () => boolean,
+): C {
+  return {
+    ...client,
+    request: ((...args: Parameters<C["request"]>) => {
+      if (isStopped()) return Promise.reject(new StreamClosedError());
+      return client.request(...args);
+    }) as C["request"],
+  };
+}
+
 /** 429 が n 回続いたときの待ち: 間隔の 2 倍から倍々で、間隔の 8 倍まで。 */
 export function rateLimitBackoffMs(consecutive429: number, checkIntervalMs: number): number {
   const factor = Math.min(2 ** Math.max(1, consecutive429), 8);

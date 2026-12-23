@@ -1179,3 +1179,112 @@ describe("E2E: 複数プロジェクトの位置と cursor の位置のキー(Ca
     expect(end).toContain('"reason":"start_failed"');
   });
 });
+
+describe("E2E: check の途中の切断と、プロジェクトの解決の照合(verifier の指摘)", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const note = (id: number) => ({ id, reason: 2, created: "2026-12-20T05:06:07Z" });
+  const TWO = { scope: "project", project_keys: ["PROJ", "PROJ2"] };
+
+  /** arm したあとの最初の 1 回を、release するまで返さない(取得の応答待ちの状態を作る)。 */
+  function holdable(handler: (call: RecordedCall) => Response) {
+    const gate = { armed: false, held: false, released: false };
+    return {
+      gate,
+      handler: async (call: RecordedCall) => {
+        if (gate.armed) {
+          gate.armed = false;
+          gate.held = true;
+          while (!gate.released) await sleep(10);
+        }
+        return handler(call);
+      },
+    };
+  }
+
+  function captureLogs(): string[] {
+    const logged: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    });
+    return logged;
+  }
+
+  /** 応答待ちの間に切断し、応答を返したあとに Backlog を呼ばないことを確かめる。 */
+  async function cancelWhileHeld(
+    sub: SseSession,
+    gate: ReturnType<typeof holdable>["gate"],
+    calls: RecordedCall[],
+    logged: string[],
+  ) {
+    await vi.waitUntil(() => gate.held, { timeout: 3_000, interval: 10 });
+    await sub.cancel();
+    await vi.waitUntil(() => logged.some((l) => l.includes("events_stream_end")), {
+      timeout: 2_000,
+      interval: 10,
+    });
+    const after = calls.length;
+    const loggedAfter = logged.length;
+    gate.released = true;
+    await sleep(400);
+    expect(calls.length - after).toBe(0);
+    // 中断は Backlog の障害として数えない(check のログを失敗として出さない)
+    expect(logged.slice(loggedAfter).filter((l) => l.includes("error_name"))).toEqual([]);
+  }
+
+  it("activity(2 プロジェクト): 1 ページ目の応答待ちで cancel したら、次のページも次のプロジェクトも呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    const held = holdable(handlers[`GET ${API}/projects/10/activities`]);
+    const { calls } = mockOutboundFetch({
+      ...handlers,
+      [`GET ${API}/projects/10/activities`]: held.handler,
+    });
+    const logged = captureLogs();
+    const sub = sse(await stream(token, "backlog.activity", TWO));
+    await sub.until(isActive);
+    // 満杯のページになり、1 ページ目のあとに続きと PROJ2 がある
+    s.activities.push(...Array.from({ length: 150 }, (_, i) => issueUpdated(101 + i)));
+    held.gate.armed = true;
+    await cancelWhileHeld(sub, held.gate, calls, logged);
+  });
+
+  it("notification: 1 ページ目の応答待ちで cancel したら、次のページを呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    const held = holdable(handlers[`GET ${API}/notifications`]);
+    const { calls } = mockOutboundFetch({
+      ...handlers,
+      [`GET ${API}/notifications`]: held.handler,
+    });
+    const logged = captureLogs();
+    const sub = sse(await stream(token, "backlog.notification", {}));
+    await sub.until(isActive);
+    s.notifications.push(...Array.from({ length: 300 }, (_, i) => note(1000 - i)));
+    held.gate.armed = true;
+    await cancelWhileHeld(sub, held.gate, calls, logged);
+  });
+
+  it("応答の projectKey が要求したキーと違えば argument_error(数字だけのキーが ID と解釈される場合など)。そのあと呼ばない", async () => {
+    const token = await login();
+    const { handlers } = fakeBacklog();
+    const { calls } = mockOutboundFetch({
+      ...handlers,
+      // GET /projects/2026 が ID として解釈され、別のプロジェクトが返る
+      [`GET ${API}/projects/2026`]: () =>
+        jsonResponse({ id: 2026, projectKey: "OTHER", name: "SECRET OTHER PROJECT" }),
+      [`GET ${API}/projects/2026/activities`]: () => jsonResponse([]),
+    });
+    const res = await stream(token, "backlog.activity", {
+      scope: "project",
+      project_keys: ["2026"],
+    });
+    // 開いてしまった場合も stream を残さない
+    if (res.headers.get("content-type")?.includes("text/event-stream")) sse(res);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const body = await readRpc(res);
+    expect(body.error?.code).toBe(-32602);
+    expect(JSON.stringify(body)).toContain("argument_error");
+    expect(JSON.stringify(body)).not.toMatch(/OTHER|SECRET/);
+    expect(calls).toHaveLength(1);
+  });
+});

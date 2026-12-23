@@ -9,9 +9,11 @@ import {
   notificationCallBreakdown,
   notificationCallBudget,
   rateLimitBackoffMs,
+  StreamClosedError,
   StreamDeadlineError,
   streamDeadline,
   withDeadline,
+  withStop,
 } from "../../src/events/lifetime";
 
 describe("stream の締め切り(最も早い時刻。秒とミリ秒をそろえる)", () => {
@@ -115,6 +117,24 @@ describe("withDeadline(各 fetch の前に締め切りを見る)", () => {
     await guarded.request("GET", "/a");
     now = 2_000;
     await expect(guarded.request("GET", "/b")).rejects.toThrow(StreamDeadlineError);
+    expect(calls).toEqual(["/a"]);
+  });
+});
+
+describe("withStop(stream が閉じたあとは Backlog を呼ばない)", () => {
+  it("閉じる前は通し、閉じたあとは Backlog を呼ばずに StreamClosedError", async () => {
+    const calls: string[] = [];
+    const client = {
+      request: async (_method: string, path: string) => {
+        calls.push(path);
+        return [];
+      },
+    };
+    let stopped = false;
+    const guarded = withStop(client, () => stopped);
+    await guarded.request("GET", "/a");
+    stopped = true;
+    await expect(guarded.request("GET", "/b")).rejects.toThrow(StreamClosedError);
     expect(calls).toEqual(["/a"]);
   });
 });

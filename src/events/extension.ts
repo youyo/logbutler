@@ -55,9 +55,11 @@ import {
   NOTIFICATION_MAX_PAGES_PER_CHECK,
   notificationCallBudget,
   rateLimitBackoffMs,
+  StreamClosedError,
   StreamDeadlineError,
   streamDeadline,
   withDeadline,
+  withStop,
 } from "./lifetime";
 import {
   type NotificationLike,
@@ -277,8 +279,12 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     });
     const state: StreamState = {
       name,
-      // 各 fetch の前に締め切りを見る(過ぎていたら呼ばない)。
-      client: withDeadline(deps.createClient(budget), deadline, now),
+      // 各 fetch の前に、stream が閉じていないか(切断・終了)と締め切りを見る。当たれば呼ばない。
+      // 応答待ちの fetch は中断しない(次を始めないだけ)。
+      client: withStop(
+        withDeadline(deps.createClient(budget), deadline, now),
+        () => signal.aborted || state.ended,
+      ),
       deadline,
       started: false,
       expired: false,
@@ -388,6 +394,8 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     error: unknown,
   ): Promise<{ events: never[]; cursor: string | null }> {
     const same = { events: [] as never[], cursor };
+    // 切断・終了で次の呼び出しをやめた(中断)。Backlog の障害ではないので、ログにも連続エラーにも数えず、cursor は進めない。
+    if (error instanceof StreamClosedError) return same;
     const status = error instanceof BacklogApiError ? error.status : undefined;
     log({
       event: "events_check",
@@ -651,6 +659,11 @@ async function resolveProjects(
       !PROJECT_KEY_PATTERN.test(projectKey)
     ) {
       throw new BacklogApiError(0, { reason: "Unexpected project shape." });
+    }
+    // 数字だけのキー(例 2026)は Backlog が ID と解釈して別のプロジェクトを返しうるので、キーを照合する。
+    // 文面に Backlog の応答は入れない(要求した側のキーだけ)。
+    if (projectKey !== key) {
+      throw new EventArgumentError(`project_keys と一致するプロジェクトが取れなかった: ${key}`);
     }
     projects.push({ id, key: projectKey });
   }
