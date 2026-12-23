@@ -234,7 +234,8 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 手順: Portal に `https://<domain>/mcp?toolsets=user&read_only=true` を登録して接続し、ツール一覧を見る。Workers Logs で、Portal からの `/mcp` リクエストの URL にクエリが付いているか、`resource` パラメータ(`/authorize` と `/token`)が正規 URL(クエリなし)で届いているかを確認する。
 - 期待結果: ツールが `user` の 3 個だけになる(クエリが保持されている)。認可・トークン取得も通る。
 - クエリが落ちる場合の代替案: toolset 別のパス(`/mcp/issue` など。resource 識別子が増えるため ADR 0008 では不採用)。判断を起票する。
-- 結果: クエリ保持 [ はい / いいえ ] ／ 一覧のツール数 [ ] ／ `resource` [ ] ／ メモ:
+- 位置づけ(2026-12-23、[ADR 0023](adr/0023-skills-over-mcp.md) の追記): Portal の登録に `skills=true` などの opt-in を付ける**前の必須の確認**。マージの条件ではない。落ちたら代替を作らずに判断を起票する。`resource` はクエリ付きで届いても認可は通る(E2E で固定済み)ので、届いた形を記録すればよい。
+- 結果: **未検証** ／ クエリ保持 [ はい / いいえ ] ／ 一覧のツール数 [ ] ／ `resource` [ ] ／ メモ:
 
 ### P4 Portal のクエリ(`optimize_context`、`codemode`)と Logbutler のクエリが衝突しないこと
 

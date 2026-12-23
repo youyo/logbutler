@@ -75,13 +75,13 @@
 
 - 第 4 報(迷っている点 4): Skills extension で配ることと、toolset / read_only への連動を承認。初期は opt-in。出し分けは実際の一覧で、必須と任意を分ける。本文は feedback と同じ型。P3 が落ちたら再上申
 - 第 4 報の追補 2(1): 承認の文言を入れないことを承認。代わりに、挙げる書き込みツールの注釈を unit で固定し、初期の 4 本は Destructive のツールを挙げない。Destructive のツールを使うスキルを足すときは再上申
-- P3 の確認はマージ前のゲートにする(cto は異論なし)。opt-in の判定は 1 か所に閉じ込める(`src/mcp/opt-in.ts`)
+- P3 の確認はマージ前のゲートにする(cto は異論なし)。**2026-12-23 に有効化の前のゲートへ変更した(下の追記)**。opt-in の判定は 1 か所に閉じ込める(`src/mcp/opt-in.ts`)
 
 ## 未検証の前提
 
 確認手順は [docs/manual-verification.md](../manual-verification.md) の V33・V34 と P3。
 
-1. **P3**: Portal が登録 URL のクエリ(`?skills=true`)を保持する。落ちるなら opt-in の方式ごと再上申(`src/mcp/opt-in.ts` だけを作り直す)
+1. **P3(Portal 経由の opt-in は未検証)**: Portal が登録 URL のクエリ(`?skills=true`)を保持する。落ちるなら opt-in の方式ごと再上申(`src/mcp/opt-in.ts` だけを作り直す)
 2. **V33**: Portal 経由で、スキルが `skill://<サーバー ID>/<name>/SKILL.md` として見え、Claude Code の `/mcp` の「View skills」と `/logbutler:<name>` で使える
 3. **V34**: `toolsets` / `read_only` を付けた接続で、出し分けた結果が Portal 経由でも同じに見える(Portal がスキルを接続ごとに取り直すか、キャッシュの `ttlMs` を守るか)
 4. クライアント側の条件(公式ドキュメントの記述で、実機では未確認): Claude Code v2.1.331 以降(claude.ai のコネクタ経由は v2.1.347 以降)。`claude -p`・Agent SDK・GitHub Actions では使えない。Team / Enterprise は組織が「Skills over MCP」を有効にするまで無効(2027-01-21 から既定で有効)
@@ -114,3 +114,11 @@
 | 7 | Carbon | (b) 指摘 6: `skills/get` が生の URI で引き、`resources/read` と URI の扱いが違う。本文に絶対の `skill://` リンクがあると Portal の前置きで壊れる | 採る | source の `get` と `read` は `new URL(uri).href` で正規化してから引く。`skill://GUIDE/SKILL.md` で get と read が同じ結果になることと、本文に絶対の `skill://` が無いことを unit で固定した |
 | 8 | Carbon | opt-in のテストファイルの統合 | #17 の rebase で行う | #16 では行わない |
 | 9 | verifier(2026-12-23、e24ff3f) | PASS。軽微 2 件: `toolsets=analysis` では issue-investigate が配られないのに、my-work が無条件にそこへ移ると案内する。本 ADR の古い記述 | 採る | my-work の案内を「配られていれば」に直し、本 ADR の状態の行と 6 の記述を直した |
+
+## 追記(2026-12-23): P3 を測らずにマージする
+
+- **経緯**: P3 は利用者の Portal で測る予定だったが、測定に使う個人の Backlog の契約が無くなり、測れなくなった
+- **利用者の承認**: P3 が外れると「Portal 経由では使えない機能が main に残る」ことを示したうえで、公式文書を根拠に #16・#17・#18 をマージし、会社の環境で確かめる案を選んだ。本番へのリリースと有効化の承認は、これとは別に取る
+- **cto の決裁 第 6 報(C)**: 利用者がこの危険を受け入れること、クエリ付きの `resource` の E2E を入れること、「Portal 経由の opt-in は未検証」と明記することを条件に認めた
+- **P3 の位置づけ**: マージの条件から外し、Portal 経由で `skills=true` を有効にする前の必須の確認にする。落ちたら代替を作らずに再上申する。直接の接続では使えるので、自動では revert しない
+- **根拠と限界**: Cloudflare の文書(https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/ )は、元の URL に接続すると書いているが、クエリを保つとは明記していない。認可の側は、`/authorize` と `/token` の `resource` がクエリ付きの URL でも通ることを E2E で固定した(`test/e2e/client-control.test.ts`)。実際の Portal が何を送るかは未確認
