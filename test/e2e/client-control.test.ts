@@ -15,6 +15,7 @@ import {
   runAuthorizationFlow,
   setupMocks,
   type TokenSet,
+  worker,
 } from "../helpers/oauth-flow";
 import { withRealDate } from "../helpers/real-clock";
 
@@ -153,6 +154,49 @@ describe("E2E 13-1: URL クエリ(toolsets / read_only)", () => {
     const { worker } = await import("../helpers/oauth-flow");
     const meta = (await (await worker.fetch(url ?? "")).json()) as { resource: string };
     expect(meta.resource).toBe(MCP_URL);
+  });
+
+  // Cloudflare の MCP Portal は、登録されたクエリ付き URL をそのまま OAuth の resource に送ることがある。
+  // ライブラリはこれを登録済みの resource(クエリなし)に対応づける(authorization-server.md "Resources and token audiences")。
+  it("/authorize と /token の resource がクエリ付き URL でも、認可・同じ URL の /mcp・refresh が通る", async () => {
+    await setupMocks();
+    const query = "toolsets=user&read_only=true";
+    const resource = `${MCP_URL}?${query}`;
+    const flow = await runAuthorizationFlow(undefined, { resource });
+    expect(flow.tokenResponse.status).toBe(200);
+    const first = (await flow.tokenResponse.json()) as TokenSet & { resource: string };
+    expect(first.resource).toBe(MCP_URL);
+
+    const toolNames = async (token: string) => {
+      const res = await mcpRequest(token, "tools/list", {}, resource);
+      expect(res.status).toBe(200);
+      return ((await readRpc(res)).result?.tools?.map((t) => t.name) ?? []).sort();
+    };
+    const userTools = ["logbutler_user_get", "logbutler_user_list", "logbutler_user_me"];
+    expect(await toolNames(first.access_token)).toEqual(userTools);
+
+    const refresh = (value: string) =>
+      worker.fetch(`${ORIGIN}/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: first.refresh_token,
+          client_id: flow.clientId,
+          resource: value,
+        }),
+      });
+    // 対照: resource は無視されているのではなく検査されている(別オリジンは拒否)
+    const rejected = await refresh(`https://other.example/mcp?${query}`);
+    expect(rejected.status).toBe(400);
+    expect(((await rejected.json()) as { error: string }).error).toBe("invalid_target");
+
+    const refreshed = await refresh(resource);
+    expect(refreshed.status).toBe(200);
+    const second = (await refreshed.json()) as TokenSet & { resource: string };
+    expect(second.resource).toBe(MCP_URL);
+    expect(second.access_token).not.toBe(first.access_token);
+    expect(await toolNames(second.access_token)).toEqual(userTools);
   });
 });
 
