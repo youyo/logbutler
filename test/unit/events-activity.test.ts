@@ -7,7 +7,13 @@ import {
   OFFICIAL_ACTIVITY_TYPE_IDS,
   PROJECT_KEY_PATTERN,
 } from "../../src/events/activity-filter";
-import { activityPayloadSchema, toActivityEvent } from "../../src/events/activity-payload";
+import {
+  activityPayloadSchema,
+  activityProject,
+  PROJECTLESS_ACTIVITY_TYPES,
+  spaceActivityEvents,
+  toActivityEvent,
+} from "../../src/events/activity-payload";
 
 const HOST = "example.backlog.com";
 
@@ -145,10 +151,187 @@ describe("normalizeActivityArgs(arguments の検証と正規化)", () => {
     );
   });
 
-  it("scope=space は argument_error(段 3b の別 PR で入れる)", () => {
-    expect(() => normalizeActivityArgs({ scope: "space", project_keys: ["P"] } as never)).toThrow(
-      EventArgumentError,
+  it("scope=space は project_keys を取らない。絞り込みは project と同じ(段 3b)", () => {
+    expect(normalizeActivityArgs({ scope: "space" })).toEqual({
+      scope: "space",
+      project_keys: null,
+      categories: null,
+      activity_type_ids: null,
+      type_ids: null,
+    });
+    expect(normalizeActivityArgs({ scope: "space", categories: ["wiki"] }).type_ids).toEqual([
+      5, 6, 7,
+    ]);
+  });
+
+  it.each([
+    ["space に project_keys", { scope: "space", project_keys: ["P"] }],
+    ["space に空の project_keys", { scope: "space", project_keys: [] }],
+    ["project に project_keys が無い", { scope: "project" }],
+    ["未知の scope", { scope: "all" }],
+  ])("%s は argument_error", (_label, args) => {
+    expect(() => normalizeActivityArgs(args as never)).toThrow(EventArgumentError);
+  });
+});
+
+describe("scope=space のアクティビティ(プロジェクトは各アクティビティの project から取る)", () => {
+  it("activityProject: project の id と projectKey を検証して取り出す。無い・不正なら undefined", () => {
+    expect(
+      activityProject({ id: 1, type: 2, project: { id: 10, projectKey: "PROJ", name: "SECRET" } }),
+    ).toEqual({
+      id: 10,
+      key: "PROJ",
+    });
+    expect(activityProject({ id: 1, type: 25 })).toBeUndefined();
+    expect(activityProject({ id: 1, type: 2, project: null })).toBeUndefined();
+    expect(
+      activityProject({ id: 1, type: 2, project: { id: 10, projectKey: "bad/key" } }),
+    ).toBeUndefined();
+    expect(
+      activityProject({ id: 1, type: 2, project: { id: -1, projectKey: "PROJ" } }),
+    ).toBeUndefined();
+  });
+
+  it("プロジェクトのあるものは eventId が <space>:activity:<project id>:<id>(scope=project と同じ)", () => {
+    const ev = toActivityEvent(
+      { id: 500, type: 2, content: { key_id: 3 } },
+      { id: 10, key: "PROJ" },
+      HOST,
     );
+    expect(ev.eventId).toBe(`${HOST}:activity:10:500`);
+  });
+
+  it("プロジェクトを持たないもの(type 25 のプロジェクトグループなど)は eventId が <space>:activity:space:<id>、project_key と url を省く", () => {
+    const ev = toActivityEvent(
+      {
+        id: 501,
+        type: 25,
+        created: "2026-12-20T01:02:03Z",
+        createdUser: { id: 7 },
+        content: { name: "SECRET GROUP" },
+      },
+      undefined,
+      HOST,
+    );
+    expect(ev.eventId).toBe(`${HOST}:activity:space:501`);
+    expect(ev.data).toEqual({
+      activity_id: 501,
+      type: 25,
+      type_name: ev.data.type_name,
+      category: "project_member",
+      created: "2026-12-20T01:02:03Z",
+      created_user_id: 7,
+    });
+    expect(activityPayloadSchema.safeParse(ev.data).success).toBe(true);
+    expect(JSON.stringify(ev)).not.toContain("SECRET");
+  });
+
+  it("プロジェクトが無いと、課題のアクティビティでも issue_key を組み立てない", () => {
+    const ev = toActivityEvent({ id: 502, type: 2, content: { key_id: 3 } }, undefined, HOST);
+    expect(ev.data.issue_key).toBeUndefined();
+    expect(ev.data.url).toBeUndefined();
+  });
+});
+
+describe("scope=space の項目の振り分け(PR #18 のレビュー)", () => {
+  const proj = { id: 10, projectKey: "PROJ", name: "SECRET" };
+
+  it("プロジェクトを持たない正当な種類は表で決める(プロジェクトグループ 25・26 だけ)", () => {
+    expect([...PROJECTLESS_ACTIVITY_TYPES].sort((a, b) => a - b)).toEqual([25, 26]);
+  });
+
+  it("project があるはずの種類で project が欠けている・壊れているときは配らず、件数を invalid_project に数える", () => {
+    const result = spaceActivityEvents(
+      [
+        { id: 600, type: 2, content: { key_id: 1 }, project: proj },
+        { id: 601, type: 2, content: { key_id: 2 } },
+        { id: 602, type: 3, content: { key_id: 3 }, project: null },
+        { id: 603, type: 5, content: { id: 9 }, project: { id: 10, projectKey: "bad/key" } },
+        { id: 604, type: 12, project: { id: "10", projectKey: "PROJ" } },
+      ],
+      null,
+      HOST,
+    );
+    expect(result.events.map((e) => e.eventId)).toEqual([`${HOST}:activity:10:600`]);
+    expect(result.invalidProject).toBe(4);
+  });
+
+  it("プロジェクトを持たない種類で project が無いものは <space>:activity:space:<id> で配る", () => {
+    const result = spaceActivityEvents(
+      [
+        { id: 610, type: 25 },
+        { id: 611, type: 26, project: null },
+      ],
+      null,
+      HOST,
+    );
+    expect(result.events.map((e) => e.eventId)).toEqual([
+      `${HOST}:activity:space:610`,
+      `${HOST}:activity:space:611`,
+    ]);
+    expect(result.invalidProject).toBe(0);
+  });
+
+  it("プロジェクトを持たない種類でも、project が付いていて正しければプロジェクトの eventId、壊れていれば配らない", () => {
+    const result = spaceActivityEvents(
+      [
+        { id: 620, type: 25, project: proj },
+        { id: 621, type: 25, project: { id: -1, projectKey: "PROJ" } },
+      ],
+      null,
+      HOST,
+    );
+    expect(result.events.map((e) => e.eventId)).toEqual([`${HOST}:activity:10:620`]);
+    expect(result.invalidProject).toBe(1);
+  });
+
+  it("種類の絞り込みで外れたものは数えない(invalid_project は配る対象の中の件数)", () => {
+    const result = spaceActivityEvents(
+      [
+        { id: 630, type: 2 },
+        { id: 631, type: 3, project: proj },
+      ],
+      new Set([3]),
+      HOST,
+    );
+    expect(result.events.map((e) => e.eventId)).toEqual([`${HOST}:activity:10:631`]);
+    expect(result.invalidProject).toBe(0);
+  });
+
+  it("数字・_ で始まるプロジェクトキー(2026_DEV)のアクティビティも配り、invalid_project に数えない(Carbon の指摘 2)", () => {
+    const result = spaceActivityEvents(
+      [
+        { id: 650, type: 2, content: { key_id: 4 }, project: { id: 12, projectKey: "2026_DEV" } },
+        { id: 651, type: 5, content: { id: 9 }, project: { id: 13, projectKey: "_SANDBOX" } },
+      ],
+      null,
+      HOST,
+    );
+    expect(result.events.map((e) => e.eventId)).toEqual([
+      `${HOST}:activity:12:650`,
+      `${HOST}:activity:13:651`,
+    ]);
+    expect(result.events[0]?.data).toMatchObject({
+      project_key: "2026_DEV",
+      issue_key: "2026_DEV-4",
+    });
+    expect(result.invalidProject).toBe(0);
+  });
+
+  it("同じアクティビティを scope=project と scope=space で取ったとき、eventId と payload が一致する", () => {
+    const activity = {
+      id: 640,
+      type: 2,
+      created: "2026-12-20T01:02:03Z",
+      createdUser: { id: 7 },
+      content: { key_id: 3 },
+      project: proj,
+    };
+    // scope=project は project_keys の解決結果(id と key)を渡す(extension.ts の activityCheck)。
+    const viaProject = toActivityEvent(activity, { id: 10, key: "PROJ" }, HOST);
+    const viaSpace = spaceActivityEvents([activity], null, HOST).events;
+    expect(viaSpace).toEqual([viaProject]);
+    expect(viaProject.eventId).toBe(`${HOST}:activity:10:640`);
   });
 });
 

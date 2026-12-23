@@ -1,8 +1,8 @@
 /**
  * `backlog.activity` の arguments(ADR 0022、cto 決裁 第 2〜4 報)。
  *
- * - `scope`: 必須。今回は `project` だけ(`space` は段 3b の別 PR。ここでは argument_error)
- * - `project_keys`: 必須、最大 5(重複を除く前の要素の数)。大文字にして重複を除く
+ * - `scope`: 必須。`project` か `space`
+ * - `project_keys`: `project` のとき必須で最大 5(重複を除く前の要素の数)。大文字にして重複を除く。`space` では指定しない
  * - `categories`: 9 種。`other` は payload のラベルだけで、選べない
  * - `activity_type_ids`: 公式の type(1〜26・34〜51)だけ。未知の type は Backlog 側で絞れないので選べない
  * - 絞り込みは AND。空の配列と、積が空になる指定は argument_error(全件の意味にしない)
@@ -68,14 +68,17 @@ export class EventArgumentError extends Error {
 
 export interface ActivityArgsInput {
   scope: string;
-  project_keys: readonly string[];
+  /** scope=project のときは必須、scope=space のときは指定しない。 */
+  project_keys?: readonly string[];
   categories?: readonly string[];
   activity_type_ids?: readonly number[];
 }
 
 export interface NormalizedActivityArgs {
-  scope: "project";
-  project_keys: string[];
+  /** project: 指定したプロジェクト(project_keys)。space: スペース全体(段 3b。参加していないプロジェクトの内容が届かないかは未検証)。 */
+  scope: "project" | "space";
+  /** scope=space では null。 */
+  project_keys: string[] | null;
   categories: ActivityCategory[] | null;
   activity_type_ids: number[] | null;
   /** Backlog に渡す activityTypeId[](積)。null は絞り込みなし。 */
@@ -86,18 +89,28 @@ const sortedUnique = <T>(values: readonly T[], compare?: (a: T, b: T) => number)
   [...new Set(values)].sort(compare);
 
 export function normalizeActivityArgs(input: ActivityArgsInput): NormalizedActivityArgs {
-  if (input.scope !== "project") {
-    throw new EventArgumentError(
-      'scope は "project" だけを受け付ける(スペース全体の "space" はまだ提供していない)',
-    );
+  let keys: string[] | null;
+  if (input.scope === "space") {
+    if (input.project_keys !== undefined) {
+      throw new EventArgumentError(
+        'scope "space" では project_keys を指定しない(スペース全体を見る)',
+      );
+    }
+    keys = null;
+  } else if (input.scope === "project") {
+    if (input.project_keys === undefined) {
+      throw new EventArgumentError('scope "project" では project_keys を指定する(1〜5 個)');
+    }
+    keys = sortedUnique(input.project_keys.map((k) => k.trim().toUpperCase()));
+    if (keys.length === 0) throw new EventArgumentError("project_keys は 1 個以上指定する");
+    if (keys.length > MAX_PROJECT_KEYS) {
+      throw new EventArgumentError(`project_keys は最大 ${MAX_PROJECT_KEYS} 個`);
+    }
+    const badKey = keys.find((k) => !PROJECT_KEY_PATTERN.test(k));
+    if (badKey !== undefined) throw new EventArgumentError(`project_keys の形が不正: ${badKey}`);
+  } else {
+    throw new EventArgumentError('scope は "project" か "space"');
   }
-  const keys = sortedUnique(input.project_keys.map((k) => k.trim().toUpperCase()));
-  if (keys.length === 0) throw new EventArgumentError("project_keys は 1 個以上指定する");
-  if (keys.length > MAX_PROJECT_KEYS) {
-    throw new EventArgumentError(`project_keys は最大 ${MAX_PROJECT_KEYS} 個`);
-  }
-  const badKey = keys.find((k) => !PROJECT_KEY_PATTERN.test(k));
-  if (badKey !== undefined) throw new EventArgumentError(`project_keys の形が不正: ${badKey}`);
 
   let categories: ActivityCategory[] | null = null;
   if (input.categories !== undefined) {
@@ -145,7 +158,7 @@ export function normalizeActivityArgs(input: ActivityArgsInput): NormalizedActiv
   }
 
   return {
-    scope: "project",
+    scope: input.scope,
     project_keys: keys,
     categories,
     activity_type_ids: typeIds,

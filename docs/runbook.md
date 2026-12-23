@@ -185,8 +185,8 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 
 1. 戻し先を控える(上の「デプロイの前に」)
 2. デプロイの直後、opt-in なしで上の 1〜7 を確かめる。`events` と `skills` の capability が出ないことも見る
-3. opt-in なしのまま、既存のツールで測る: V29(`backlog.notification` を購読する前の必須の確認)、P3(Portal 経由で opt-in を付ける前の必須の確認)、V28 のうち手元のアカウントで測れるもの
-4. 運用者だけで 1 つずつ: `skills=true` → `backlog.activity` の `scope=project` → `backlog.notification`(V29 が合格のときだけ)→ `scope=space`(段 3b が入っているときだけ)
+3. opt-in なしのまま、既存のツールで測る: V29(`backlog.notification` を購読する前の必須の確認)、P3(Portal 経由で opt-in を付ける前の必須の確認)、V28 のうち手元のアカウントで測れるもの(購読が要る部分は 4 で)
+4. 運用者だけで 1 つずつ: `skills=true` → `backlog.activity` の `scope=project` → `backlog.notification`(V29 が合格のときだけ)→ `backlog.activity` の `scope=space`(最後。参加していないプロジェクトの内容が届かないかは未検証。V28)
 5. 全員への有効化は、4 がすべて通ったあと、承認を別に取ってから
 
 **すぐ止める条件**(1 つでも当たったら、先へ進まずに止める):
@@ -199,7 +199,7 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 | 取得や購読で、通知の未読の件数が減った | notification を購読しない。有効化を広げない |
 | Backlog の 429 でふだんのツールが止まった、数秒おきの再接続や 401 を繰り返す | URL から `events=true` を外す。15 分で止まらなければロールバックする |
 | Portal 経由で 400 / -32020 が出た、または再認可・再接続・設定の更新のあとにクエリが落ちた | Portal 経由では有効にしない。upstream に報告する |
-| 診断ログに、`events_check` の `truncated`・`out_of_order`(段 3b のあとは `invalid_project` も)や、`events_stream_end` の理由 `order_violation` が毎回出る | 有効化を広げずに、upstream に報告する |
+| 診断ログに、`events_check` の `truncated`・`out_of_order`・`invalid_project` や、`events_stream_end` の理由 `order_violation` が毎回出る | 有効化を広げずに、upstream に報告する |
 
 **情報が漏れたとき**(トークン・本文・見えないはずの内容・他人宛ての内容)は、URL から外すだけでは足りない(直接の接続と、開いている stream には効かない)。続けて次を行う。担当者は、有効化の前に決めておく。
 

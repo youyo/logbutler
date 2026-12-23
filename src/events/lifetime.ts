@@ -95,6 +95,15 @@ export function notificationCallBreakdown(input: EventsRuntimeOptions): CallBrea
   return { initial: perCheck, regular, total: perCheck + regular };
 }
 
+/** activity の scope=space の内訳。プロジェクトの解決は無く、取得元は space の 1 つ(notification と同じ形)。 */
+export function spaceActivityCallBreakdown(
+  input: EventsRuntimeOptions,
+): CallBreakdown & { resolve: number } {
+  const perCheck = ACTIVITY_MAX_PAGES_PER_CHECK;
+  const regular = (maxChecks(input.maxLifetimeMs, input.checkIntervalMs) - 1) * perCheck;
+  return { resolve: 0, initial: perCheck, regular, total: perCheck + regular };
+}
+
 /** activity: P + ceil(寿命/間隔) × P × 3(P = 5、既定で 455)。 */
 export function activityCallBudget(input: { projects: number } & EventsRuntimeOptions): number {
   return activityCallBreakdown(input).total;

@@ -159,4 +159,39 @@ describe("E2E: skills=true と events=true の併用", () => {
     ]).finally(() => clearTimeout(timer));
     expect(text).toContain('"resultType":"complete"');
   });
+
+  it("併用しても backlog.activity の scope=space が流れる", async () => {
+    const token = await login();
+    const inProject = (id: number) => ({
+      id,
+      type: 2,
+      created: "2026-12-20T01:02:03Z",
+      createdUser: { id: 7 },
+      content: { key_id: 12 },
+      project: { id: 10, projectKey: "PROJ" },
+    });
+    const activities = [inProject(100)];
+    mockOutboundFetch({
+      [`GET ${BACKLOG_HOST}/api/v2/space/activities`]: () =>
+        jsonResponse([...activities].sort((a, b) => b.id - a.id)),
+    });
+    const res = await eventsRequest(
+      token,
+      "events/stream",
+      { name: "backlog.activity", arguments: { scope: "space" } },
+      optsOf(BOTH),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const sub = openSse(res);
+    sessions.push(sub);
+    await sub.until(isActive);
+    activities.push(inProject(101));
+    const got = await sub.until(isEvent);
+    expect(got[got.length - 1].params.data).toMatchObject({
+      activity_id: 101,
+      project_key: "PROJ",
+      issue_key: "PROJ-12",
+    });
+  });
 });

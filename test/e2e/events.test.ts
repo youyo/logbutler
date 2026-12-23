@@ -65,6 +65,11 @@ function fakeBacklog() {
   const s = {
     activities: [] as FakeActivity[],
     notifications: [] as ({ id: number } & Record<string, unknown>)[],
+    /** GET /space/activities(scope=space)が返すアクティビティ。 */
+    spaceActivities: [] as (FakeActivity & { project?: Record<string, unknown> | null })[],
+    spaceStatus: 200,
+    /** 次の /space/activities 取得で返す応答(先頭から 1 つずつ使う)。 */
+    spaceOverrides: [] as (() => Response)[],
     /** 次の activities 取得で返す応答(先頭から 1 つずつ使う)。 */
     activityOverrides: [] as (() => Response)[],
     projectStatus: 200,
@@ -99,6 +104,13 @@ function fakeBacklog() {
     },
     [`GET ${API}/notifications`]: (call: RecordedCall) =>
       jsonResponse(listed(s.notifications, call, false)),
+    [`GET ${API}/space/activities`]: (call: RecordedCall) => {
+      const override = s.spaceOverrides.shift();
+      if (override) return override();
+      return s.spaceStatus === 200
+        ? jsonResponse(listed(s.spaceActivities, call))
+        : jsonResponse({ errors: [{ message: "x" }] }, s.spaceStatus);
+    },
   };
   return { s, handlers };
 }
@@ -382,7 +394,7 @@ describe("E2E: backlog.activity の stream", () => {
   });
 
   it.each([
-    ["scope=space", { scope: "space", project_keys: ["PROJ"] }],
+    ["scope=space に project_keys", { scope: "space", project_keys: ["PROJ"] }],
     ["project_keys が無い", { scope: "project" }],
     ["空の categories", { scope: "project", project_keys: ["PROJ"], categories: [] }],
     ["other は選べない", { scope: "project", project_keys: ["PROJ"], categories: ["other"] }],
@@ -1062,6 +1074,234 @@ describe("E2E: 1 回の check が 100 件を超えて返したとき・別の利
   });
 });
 
+describe("E2E: backlog.activity の scope=space(段 3b)", () => {
+  const inProject = (id: number) => ({
+    ...issueUpdated(id),
+    project: { id: 10, projectKey: "PROJ", name: "SECRET PROJECT NAME" },
+  });
+  const projectGroupAdded = (id: number) => ({
+    id,
+    type: 25,
+    created: "2026-12-20T01:02:03Z",
+    createdUser: { id: 7, name: "SECRET USER" },
+    content: { name: "SECRET GROUP" },
+    project: null,
+  });
+  const spaceCalls = (calls: RecordedCall[]) =>
+    calls.filter((c) => c.url.startsWith(`${API}/space/activities`));
+
+  it("events/list の description に、参加していないプロジェクトの内容が届くかは未検証と書く", async () => {
+    const token = await login();
+    mockOutboundFetch(fakeBacklog().handlers);
+    const list = await eventsRequest(
+      token,
+      "events/list",
+      {},
+      { url: EVENTS_URL, fetch: FAST.fetch },
+    );
+    const text = await list.text();
+    expect(text).toContain("scope");
+    expect(text).toMatch(/not (been )?verified|unverified/i);
+    // 参加していないプロジェクトのメタデータが届きうること(未検証)と、忙しいスペースでは truncated が常に付くこと
+    expect(text).toContain("metadata of projects you have not joined");
+    expect(text).toMatch(/project_key, issue_key, type, user IDs, wiki id, repository name, URL/);
+    expect(text).toContain("truncated is set on every check");
+    expect(text).toContain("not a full sync");
+  });
+
+  it("スペース全体の新着を desc で取り、プロジェクトのあるものは project の eventId、無いものは space の eventId で届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(100));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceActivities.push(inProject(101), projectGroupAdded(102));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 102);
+    const events = got.filter(isEvent);
+    expect(events.map((m) => m.params.eventId)).toEqual([
+      "example.backlog.com:activity:10:101",
+      "example.backlog.com:activity:space:102",
+    ]);
+    expect(events[0].params.data).toMatchObject({ project_key: "PROJ", issue_key: "PROJ-12" });
+    expect(events[1].params.data).toEqual({
+      activity_id: 102,
+      type: 25,
+      type_name: events[1].params.data.type_name,
+      category: "project_member",
+      created: "2026-12-20T01:02:03Z",
+      created_user_id: 7,
+    });
+    expect(JSON.stringify(got)).not.toContain("SECRET");
+    // プロジェクトの解決は無い。space の取得は order=desc
+    expect(calls.some((c) => c.url.startsWith(`${API}/projects`))).toBe(false);
+    for (const c of spaceCalls(calls))
+      expect(new URL(c.url).searchParams.get("order")).toBe("desc");
+  });
+
+  it("categories で絞ると activityTypeId[] を渡し、外の種類は配らない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(
+      await stream(token, "backlog.activity", { scope: "space", categories: ["project_member"] }),
+    );
+    await sub.until(isActive);
+    s.spaceActivities.push(inProject(201), projectGroupAdded(202));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 202);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(got.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([202]);
+    expect(
+      new URL(spaceCalls(calls)[0]?.url ?? "").searchParams.getAll("activityTypeId[]"),
+    ).toEqual(["15", "16", "25", "26"]);
+  });
+
+  it("project の cursor と space の cursor は互いに拒否する(Backlog を呼ばない)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(1));
+    mockOutboundFetch(handlers);
+    const projectSub = sse(await stream(token, "backlog.activity", ACTIVITY_ARGS));
+    const [projectActive] = await projectSub.until(isActive);
+    await projectSub.cancel();
+    const spaceSub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    const [spaceActive] = await spaceSub.until(isActive);
+    await spaceSub.cancel();
+    vi.restoreAllMocks();
+
+    const { calls } = mockOutboundFetch(handlers);
+    const a = await stream(
+      token,
+      "backlog.activity",
+      { scope: "space" },
+      { cursor: projectActive.params.cursor },
+    );
+    expect((await readRpc(a)).error?.code).toBe(-32602);
+    const b = await stream(token, "backlog.activity", ACTIVITY_ARGS, {
+      cursor: spaceActive.params.cursor,
+    });
+    expect((await readRpc(b)).error?.code).toBe(-32602);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("space の cursor は位置のキーが 1 つで、決めた取得元のときだけ受け付ける(Backlog を呼ばない。Carbon の指摘 1)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(1));
+    mockOutboundFetch(handlers);
+    const first = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+    vi.restoreAllMocks();
+    const { calls } = mockOutboundFetch(handlers);
+    const cursor = active.params.cursor as string;
+    const json = JSON.parse(atob(cursor.replace(/-/g, "+").replace(/_/g, "/")));
+    for (const p of [{ "space,x": 1 }, { space: 1, x: 1 }, { x: 1 }, { "10": 1 }]) {
+      const forged = btoa(JSON.stringify({ ...json, p }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      const res = await stream(token, "backlog.activity", { scope: "space" }, { cursor: forged });
+      expect((await readRpc(res)).error?.code).toBe(-32602);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("cursor を付けて再接続すると、位置より後ろを届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(300));
+    mockOutboundFetch(handlers);
+    const first = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    const [active] = await first.until(isActive);
+    await first.cancel();
+    s.spaceActivities.push(inProject(301), projectGroupAdded(302));
+    const second = sse(
+      await stream(token, "backlog.activity", { scope: "space" }, { cursor: active.params.cursor }),
+    );
+    const got = await second.until((m) => isEvent(m) && m.params.data.activity_id === 302);
+    expect(got.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([301, 302]);
+  });
+
+  it("429 では stream を終わらせず、待ちの間は Backlog を呼ばずに、そのあと続きを届ける", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(400));
+    const { calls } = mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceOverrides.push(() => jsonResponse({ errors: [{ message: "x" }] }, 429));
+    await vi.waitUntil(() => s.spaceOverrides.length === 0, { timeout: 2_000, interval: 10 });
+    const after429 = spaceCalls(calls).length;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(spaceCalls(calls).length).toBe(after429);
+    s.spaceActivities.push(inProject(401));
+    const got = await sub.until(isEvent);
+    expect(got.find(isEvent)?.params.data.activity_id).toBe(401);
+    expect(got.some(isTerminated)).toBe(false);
+  });
+
+  it("忙しいスペース: 1 回の check で読み切れない新着は truncated を付け、新しい側だけを届ける(古い側は後からも届かない)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceActivities.push(inProject(1000));
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    // 3 ページ(100 件ずつ)では読み切れない 400 件
+    s.spaceActivities.push(...Array.from({ length: 400 }, (_, i) => inProject(1001 + i)));
+    // SDK は truncated の active を、その check の event より先に送る。新しい側の最後(1400)まで読む
+    const first = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 1400);
+    expect(first.some((m) => isActive(m) && m.params.truncated === true)).toBe(true);
+    const delivered = first.filter(isEvent).map((m) => m.params.data.activity_id as number);
+    expect(delivered).toContain(1400);
+    expect(delivered).not.toContain(1001);
+    expect(delivered.length).toBeLessThan(400);
+    s.spaceActivities.push(inProject(1401));
+    const later = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 1401);
+    // 全件の同期ではなく最近のイベントの観測: 読み残した古い側は次の check でも配らない
+    expect(later.filter(isEvent).map((m) => m.params.data.activity_id)).toEqual([1401]);
+    expect(later.some(isTerminated)).toBe(false);
+  });
+
+  it("project があるはずの種類で project が欠けたものは配らず、truncated を付けて件数だけを記録する", async () => {
+    const logged: string[] = [];
+    const capture = (...args: unknown[]) => {
+      logged.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    };
+    const token = await login();
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation(capture);
+    }
+    const { s, handlers } = fakeBacklog();
+    mockOutboundFetch(handlers);
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceActivities.push(inProject(501), issueUpdated(502), projectGroupAdded(503));
+    const got = await sub.until((m) => isEvent(m) && m.params.data.activity_id === 503);
+    expect(got.some((m) => isActive(m) && m.params.truncated === true)).toBe(true);
+    expect(got.filter(isEvent).map((m) => m.params.eventId)).toEqual([
+      "example.backlog.com:activity:10:501",
+      "example.backlog.com:activity:space:503",
+    ]);
+    const check = logged.find((l) => l.includes("invalid_project"));
+    expect(check).toBeDefined();
+    expect(check).toContain('"invalid_project":1');
+    expect(check).toContain('"truncated":true');
+    expect(logged.join("\n")).not.toContain("SECRET");
+  });
+
+  it("開始時の 403 は SSE を開く前に forbidden(-32024)", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    s.spaceStatus = 403;
+    mockOutboundFetch(handlers);
+    const res = await stream(token, "backlog.activity", { scope: "space" });
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect((await readRpc(res)).error?.code).toBe(-32024);
+  });
+});
+
 describe("E2E: 複数プロジェクトの位置と cursor の位置のキー(Carbon の指摘 1・6)", () => {
   const TWO = { scope: "project", project_keys: ["PROJ", "PROJ2"] };
   const projectCalls = (calls: RecordedCall[]) =>
@@ -1260,6 +1500,27 @@ describe("E2E: check の途中の切断と、プロジェクトの解決の照�
     const sub = sse(await stream(token, "backlog.notification", {}));
     await sub.until(isActive);
     s.notifications.push(...Array.from({ length: 300 }, (_, i) => note(1000 - i)));
+    held.gate.armed = true;
+    await cancelWhileHeld(sub, held.gate, calls, logged);
+  });
+
+  it("scope=space: 1 ページ目の応答待ちで cancel したら、次のページを呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    const held = holdable(handlers[`GET ${API}/space/activities`]);
+    const { calls } = mockOutboundFetch({
+      ...handlers,
+      [`GET ${API}/space/activities`]: held.handler,
+    });
+    const logged = captureLogs();
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceActivities.push(
+      ...Array.from({ length: 150 }, (_, i) => ({
+        ...issueUpdated(101 + i),
+        project: { id: 10, projectKey: "PROJ" },
+      })),
+    );
     held.gate.armed = true;
     await cancelWhileHeld(sub, held.gate, calls, logged);
   });

@@ -50,12 +50,13 @@
 - 落ちるなら、Portal 経由では有効化せず、開発側に知らせる(代替は作らずに再上申する決まり)。直接の接続では使える
 
 ## 3. 認可マトリクス(段 1 のあと。既存ツールで測れる)
-- 既存ツール `logbutler_activity_list`(scope=project)で、次の利用者・対象に何が返るかを確かめる
+- 既存ツール `logbutler_activity_list`(scope=project と scope=space の両方。space は Events の `scope=space` を使う前の必須の確認)で、次の利用者・対象に何が返るかを確かめる
   - 参加していないプロジェクト
   - 閲覧制限のある課題を含むプロジェクト
   - ゲストの利用者
   - プロジェクトから外れたあとの `logbutler_notification_list`(`/notifications`)に、そのプロジェクトの過去の通知が残るか(ADR 0022 の追記。V28)
 - 通知の既読(V29。`backlog.notification` を購読する前の必須の確認): 手順は `docs/manual-verification.md` の V29。未読の件数が減ったら、notification は購読せずに開発側に知らせる。測れていなければ、手順 6 の notification を飛ばす
+- `logbutler_activity_list` の space で、type 25・26 に `project` が付くかと、それ以外に必ず付くか(V28 の手順 (4))
 - 同じ課題に続けてコメントしたときの通知 ID の並び(V30)
 - アカウントが要る(非参加の利用者・閲覧制限の対象外の利用者・ゲスト)
 - 見えないはずのものが返ったら、Events は保留にして開発側に知らせる(既存ツールの問題としても上申する)
@@ -67,7 +68,7 @@
   1. `skills=true`(`skills/list` が 4 本。Portal 経由なら `docs/manual-verification.md` の V33・V34 も)
   2. `events=true` で `backlog.activity` の `scope=project`(プロジェクト 1 つ)
   3. `backlog.notification`(V29 が合格のときだけ)
-  4. `backlog.activity` の `scope=space`(段 3b が入っているときだけ)
+  4. `backlog.activity` の `scope=space`(最後。参加していないプロジェクトの内容が届かないかは未検証。V28)
 - すぐ止める条件は、runbook の「Events とスキルの有効化: 順番とすぐ止める条件」。1 つでも当たったら先へ進まない
 - 試せなかった項目は「合格」ではなく「未検証」と記録する
 - 運用者が、`https://<domain>/mcp?events=true` などで接続する(運用者専用の Portal 登録か、直接接続)
@@ -88,6 +89,7 @@
   - [ ] `backlog.notification` を購読でき、新しい通知だけが届く。購読しても通知が既読にならない(V29)
   - [ ] Portal 経由の `events/stream` で、`Mcp-Name` の不一致(400 / -32020)が出ない(V31)
   - [ ] Portal が `subscriptions/listen` を呼んでも、待ち続けずに接続が続く(V32)
+  - [ ] `scope=space`(最後): 参加していないプロジェクト・見られない課題のイベントが届かない(V28 の手順 (3))。`invalid_project` が毎回出ない(同 (4))
   - [ ] クライアントが切断したあと、診断ログの `events_check` が増え続けない(実機のランタイムが切断を伝えるかは未確認。伝わらなくても 15 分で止まる)
   - [ ] 購読中に、プロジェクトの参加を外す・権限を下げると、配信が止まる
   - [ ] 15 分を超えて使い、stream の再接続と、MCP・Backlog のトークンの更新をまたいで続く

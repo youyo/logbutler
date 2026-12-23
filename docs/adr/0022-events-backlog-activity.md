@@ -320,6 +320,33 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - 指摘 5(低): cursor つきの開始時の check の途中で締め切りを過ぎ、そのあと 429 が返ると、期限切れの SSE が開く → **採用**。429 の分岐で、開始時に `state.expired` か締め切りを過ぎていれば締め切りのエラーにする。unit で固定した。
 - 指摘 6(低): 2 プロジェクトの購読の E2E が無い、開始時の失敗の終了理由が `client_closed` になる → **採用**(#16 の `skills/get` の URI の正規化は #16 の側)。2 プロジェクトの位置がそれぞれ進み、片方の失敗で位置を進めない E2E を足した。開始時に失敗した stream の終わりのログの理由を `start_failed` にした(理由が決まっていなければ。forbidden・order_violation はそのまま)。
 
+## 追記(2026-12-21): 段 3b `scope=space`(実測なしで入れる)
+本文と上の追記は書き換えない。
+
+### 利用者の決定(B6)と危険の受け入れ
+- 利用者は、認可マトリクス(V28)の実測を待たずに `scope=space` を入れると決めた。**参加していないプロジェクトの内容が届くおそれを受け入れる**、という利用者の決定。cto は追補 2 で、案 1(README とイベントの description に未検証と書く)と案 2(段 3a の直後の別 PR にする)の両方を条件に承認した。
+- 届きうる項目は payload の項目だけ: `project_key`、`issue_key`、種類(`type`・`type_name`・`category`)、利用者 ID(`created_user_id`)、Wiki の id(`wiki_id`)、リポジトリ名(`repository_name`)、URL。件名・本文・コメント・名前は届かない。
+- **認可マトリクスで漏れが見つかったら、この PR を revert し、既存ツール(`logbutler_activity_list` の space)の問題としても上申する**。残す条件(`scope` の明示が必須、`events=true` の opt-in、マトリクスは実測後に記入)はそのまま。
+- **すでに配ったデータは、revert しても取り消せない**(クライアントに届いたイベントは回収できない)。
+
+### 仕様
+- `backlog.activity` の `scope` に `space` を加える。`space` のときは `project_keys` を受け付けない(指定されたら `argument_error`)。`categories` と `activity_type_ids` は project と同じ。
+- `GET /api/v2/space/activities` を、本人のトークンで `order=desc` で読む(activityTypeId[] で絞り、Backlog が絞らずに返しても外の種類は配らない)。走査・順序違反で閉じる・最新の ID が位置より小さいときはログだけ・truncated・403/404・429・締め切り・ログは project と同じ規則。
+- cursor の位置は 1 つ(取得元 `space`)。束縛(space と利用者のハッシュ)と正規化した arguments は同じで、scope が違えば arguments が違うので、project の cursor と space の cursor は互いに拒否する(E2E で固定)。
+- eventId: プロジェクトのあるアクティビティは `<space>:activity:<project id>:<activity id>` のまま(project と同じ ID になるので、クライアントは重複を除ける)。プロジェクトを持たないもの(type 25・26 のプロジェクトグループなど)は `<space>:activity:space:<activity id>`。プロジェクトは各アクティビティの `project`(id と projectKey を検証)から取り、無ければ `project_key`・課題キー・URL を組み立てない(unit で固定)。**PR #18 のレビューで変更**: space の eventId にするのは表の種類(25・26)で `project` が無いものだけで、それ以外で `project` が欠けた・壊れたものは配らない(下の「PR #18 のレビュー後の修正」)。
+- 予算: プロジェクトの解決は無い。開始時の check 3(「今から」なら 1)+ 通常 (C − 1) × 3 = C × 3 = 90(`spaceActivityCallBreakdown`)。
+
+### PR #18 のレビュー後の修正(2026-12-21)
+- `project` の扱いを分けた(`spaceActivityEvents`、`src/events/activity-payload.ts`)。プロジェクトを持たない正当な種類は表(`PROJECTLESS_ACTIVITY_TYPES` = 25・26。プロジェクトグループの追加・削除)で決め、`project` が無いときだけ `<space>:activity:space:<id>` で配る。それ以外の種類で `project` が欠けている・壊れているもの(表の種類で `project` が付いていて壊れているものも)は配らず、診断ログに件数だけ(`invalid_project`)を出し、その check に `truncated: true` を付ける。`project` を検証できれば、表の種類でもプロジェクトの eventId にする。表の種類で実データに `project` が付かないかは未検証(V28 の手順 (4))。
+- 同じアクティビティを `scope=project` と `scope=space` で取ったとき、eventId と payload が一致することを unit で固定した。
+- README とイベントの description に、参加していないプロジェクトのメタデータ(project_key・issue_key・種類・利用者 ID・Wiki の id・リポジトリ名・URL)が届く可能性があること(未検証)と、忙しいスペースでは `truncated` が常に付き、最近のイベントの観測であって全件の同期ではないことを書いた(E2E で文言を確かめる)。
+- E2E を足した: space の 429(stream を終わらせず、待ちの間は呼ばない)、忙しいスペースの truncated(読み残した古い側は次の check でも配らない)、`project` の欠けた項目を配らずに truncated と件数のログ。
+
+### 独立レビュー(PR #18。決裁とは別の意見)と採否
+- **verifier**: PASS。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。指摘 1(`project` の欠けた・壊れた項目を space の eventId で配らない)と 2(メタデータが届きうることと、忙しいスペースの truncated の明記)を採った(上の「PR #18 のレビュー後の修正」)。位置の更新・ページの境界・cursor の分離は、段 3a の共有のコード(`scanActivities`・cursor の束縛)とテストで固定済みのため、変更なし。
+- **Carbon**(agy の Carbon モデル): 条件付き。採否は段 3a の追記の「Carbon のレビュー(PR #17・#18)と採否」にまとめた。#18 に効くのは指摘 1(space の cursor も取得元のキー 1 つだけを `hasExactPositionKeys` で受け付ける)・指摘 2(`2026_DEV` のようなキーのアクティビティも scope=space で配る。unit で固定)・指摘 5(共有のコード)で、段 3a を merge で取り込んだ。
+
 ## 追記(2026-12-23): P3 と V29 を測らずにマージする
 本文と上の追記は書き換えない(変更した行には短い注だけを付けた)。上と食い違う点は、この追記が優先する。
 
@@ -344,3 +371,9 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - マージの前: Sol が読めなかった部分の裏付け(位置の不正なキー、解決のキーの不一致、`?constructor=1`、重複、Events とスキルの 4 通り)→ 対応する unit / E2E があることを確かめた。コードの変更は無い。
   - 有効化の前: 漏えいの封じ込めの手順、未検証の対象に広げないこと、配信中の権限の剥奪、最終の構成・15 分超の再接続・停止手順の実測 → **すべて採用**(runbook と `plans/events-rollout.md`)。
   - 既知の点: 切断のときに応答待ちだった最後の fetch の結果は処理されうる(`withStop` は次の呼び出しを始めないだけ)。
+
+### 段 3b の独立レビュー(2026-12-23、main を統合した 398ddaf。決裁とは別の意見)と採否
+- **verifier**: PASS。有効化の手順に space の確認が漏れていた点を採用した(`plans/events-rollout.md`・runbook・V28)。段 3a の追記にある「スキーマで弾く値(`scope=space` など)」の例は、段 3b で受け付けるようになったので今は当てはまらない。
+  - `project_keys` は公開の inputSchema では任意になった(`scope=project` で無い・空なら `argument_error`)。payload の `project_key` も任意(プロジェクトを持たない種類で省く)。段 3a は未リリースなので、互換の問題は無い。
+  - 残した点: space の順序違反・配信中の 401 / 403 と、stream の `call_budget` には専用の E2E が無い(共有のコードで、project 側の E2E と予算の式の unit がある)。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。マージを止める不具合・退行・漏えいは見つからない(受け入れ済みの危険を除く)。マージの前の条件(読んだコードが 398ddaf であること、CI と既存のテスト、README と description の注意書き)は確かめた。有効化の前は、既存のゲート(V29・P3・停止の準備・運用者だけ)を守る。

@@ -36,9 +36,11 @@ import {
   type ActivityLike,
   activityPayloadSchema,
   type ResolvedProject,
+  spaceActivityEvents,
   toActivityEvent,
 } from "./activity-payload";
 import {
+  type CursorBinding,
   CursorError,
   decodeCursor,
   encodeCursor,
@@ -57,6 +59,7 @@ import {
   rateLimitBackoffMs,
   StreamClosedError,
   StreamDeadlineError,
+  spaceActivityCallBreakdown,
   streamDeadline,
   withDeadline,
   withStop,
@@ -78,6 +81,8 @@ import {
 export const ACTIVITY_EVENT = "backlog.activity";
 export const NOTIFICATION_EVENT = "backlog.notification";
 const NOTIFICATION_SOURCE = "notifications";
+/** scope=space の cursor の取得元のキー(位置は 1 つ)。 */
+const SPACE_SOURCE = "space";
 /** activity(scope=project)の cursor の位置のキー: プロジェクト ID(正の整数の 10 進)。 */
 const PROJECT_ID_KEY = /^[1-9][0-9]*$/;
 
@@ -133,9 +138,13 @@ interface StreamState {
 }
 
 const ACTIVITY_DESCRIPTION =
-  "[beta] Recent activity in the given Backlog projects (issues, wiki, files, Git, pull requests, documents, ...), " +
-  'checked every 30 seconds with your own Backlog permissions. arguments: scope "project" (required; the only scope ' +
-  "for now), project_keys (required, 1-5), and optional categories / activity_type_ids (AND). The payload is minimal " +
+  "[beta] Recent Backlog activity (issues, wiki, files, Git, pull requests, documents, ...), checked every 30 " +
+  'seconds with your own Backlog permissions. arguments: scope (required): "project" with project_keys (1-5), or ' +
+  '"space" for the whole space (no project_keys). With scope "space", metadata of projects you have not joined ' +
+  "(project_key, issue_key, type, user IDs, wiki id, repository name, URL) may be delivered; this has not been " +
+  "verified yet (the authorization matrix is pending). In a busy space, truncated is set on every check: scope " +
+  '"space" is an observation of recent events, not a full sync. Optional categories / ' +
+  "activity_type_ids (AND). The payload is minimal " +
   "(no summaries, comments or user names): fetch details with the tools. Best effort: a stream ends after at most " +
   "15 minutes; reconnect with the last cursor to resume.";
 
@@ -148,13 +157,17 @@ const NOTIFICATION_DESCRIPTION =
 const activityInputSchema = z
   .object({
     scope: z
-      .literal("project")
-      .describe('Required. "project": watch the listed projects (the only scope for now).'),
+      .enum(["project", "space"])
+      .describe(
+        'Required. "project": watch the listed projects. "space": watch the whole space (unverified whether projects you have not joined are excluded).',
+      ),
     project_keys: z
       .array(z.string())
-      .min(1)
       .max(MAX_PROJECT_KEYS)
-      .describe(`Required. Project keys to watch (1-${MAX_PROJECT_KEYS}).`),
+      .optional()
+      .describe(
+        `Project keys to watch (1-${MAX_PROJECT_KEYS}). Required with scope "project"; not allowed with scope "space".`,
+      ),
     categories: z
       .array(z.enum(ACTIVITY_CATEGORIES))
       .min(1)
@@ -471,10 +484,10 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
         if (error instanceof EventArgumentError) throw fixed.argument(error.message);
         throw error;
       }
-      const budget = activityCallBudget({
-        projects: normalized.project_keys.length,
-        ...deps.runtime,
-      });
+      const budget =
+        normalized.project_keys === null
+          ? spaceActivityCallBreakdown(deps.runtime).total
+          : activityCallBudget({ projects: normalized.project_keys.length, ...deps.runtime });
       const state = begin(ACTIVITY_EVENT, ctx.subscriptionId, ctx.signal, budget);
       state.activity = normalized;
     },
@@ -502,7 +515,9 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
       principal: state.principal,
     };
     // cursor の検証は Backlog を呼ぶ前に済ませる(不一致・壊れた値は invalidParams)。
+    // scope が違えば arguments が違うので、project の cursor と space の cursor は互いに拒否される。
     const positions = cursor === null ? null : decodeCursor(cursor, binding);
+    if (args.project_keys === null) return spaceActivityCheck(state, args, binding, positions);
     // 位置のキーは、プロジェクトの数だけの正の整数(プロジェクト ID)。解決(Backlog)の前に形と数を見る。
     if (positions !== null) {
       const keys = Object.keys(positions);
@@ -567,6 +582,50 @@ export function createEventsExtension(deps: EventsDeps): EventsExtension {
     if (invalidIds > 0) extra.invalid_ids = invalidIds;
     if (behind > 0) extra.behind_position = behind;
     return { cursor: encodeCursor(binding, next), events, truncated, advanced, extra };
+  }
+
+  /** scope=space(段 3b): GET /space/activities を desc で 1 つの取得元として読む。プロジェクトは各アクティビティから取る。 */
+  async function spaceActivityCheck(
+    state: StreamState,
+    args: NormalizedActivityArgs,
+    binding: CursorBinding,
+    positions: Positions | null,
+  ) {
+    if (positions !== null && !hasExactPositionKeys(positions, [SPACE_SOURCE])) {
+      throw new CursorError("source differs");
+    }
+    const fetchPage: FetchPage<ActivityLike> = async ({ maxId, count }) =>
+      (await state.client.request<ActivityLike[]>("GET", "/space/activities", {
+        query: { count, maxId, order: "desc", activityTypeId: args.type_ids ?? [] },
+      })) ?? [];
+    if (positions === null) {
+      const position = await latestActivityPosition(fetchPage);
+      return {
+        cursor: encodeCursor(binding, { [SPACE_SOURCE]: position }),
+        events: [],
+        truncated: false,
+        advanced: true,
+      };
+    }
+    const from = positions[SPACE_SOURCE] as number;
+    const scan = await scanActivities(fetchPage, from, {
+      maxPages: ACTIVITY_MAX_PAGES_PER_CHECK,
+      pageSize: EVENTS_PAGE_SIZE,
+    });
+    const allowed = args.type_ids === null ? null : new Set(args.type_ids);
+    // project があるはずの種類で project が欠けている・壊れているものは配らない。件数だけを記録し、truncated を付ける。
+    const { events, invalidProject } = spaceActivityEvents(scan.items, allowed, deps.spaceHost);
+    const extra: Record<string, unknown> = {};
+    if (scan.invalidIds > 0) extra.invalid_ids = scan.invalidIds;
+    if (invalidProject > 0) extra.invalid_project = invalidProject;
+    if (scan.behindPosition) extra.behind_position = 1;
+    return {
+      cursor: encodeCursor(binding, { [SPACE_SOURCE]: scan.position }),
+      events,
+      truncated: scan.truncated || invalidProject > 0,
+      advanced: scan.position !== from,
+      extra,
+    };
   }
 
   // ---- backlog.notification ----

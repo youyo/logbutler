@@ -18,7 +18,7 @@ export interface McpServerDeps extends RegisterDeps {
   tools?: readonly ToolDefinition[];
   /** スキルの配信(`/mcp?skills=true`。ADR 0023)。省略時は無効で、resources も extensions も広告しない。 */
   skills?: boolean;
-  /** MCP Events(ADR 0022 段 3a)。`/mcp?events=true` のときだけ api-handler が要求ごとに作って渡す。 */
+  /** MCP Events(ADR 0022 段 3a・3b)。`/mcp?events=true` のときだけ api-handler が要求ごとに作って渡す。 */
   events?: EventsExtension;
 }
 
