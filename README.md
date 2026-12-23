@@ -123,12 +123,13 @@ Logbutler のツールを上手に使うための手順書(スキル。日本語
 | イベント | 引数 | 届く範囲 | 届かないもの |
 |---|---|---|---|
 | `backlog.activity` | `scope`(必須。いまは `project` だけ)、`project_keys`(必須、1〜5 個)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント) | 指定しないプロジェクト、利用者が見られないもの。`categories` を指定したときは、その外の種類(`categories` で選べない `other` は、絞り込みが無いときだけ `category: "other"` で届く)。`scope=space`(スペース全体)は次の段で入れる予定で、参加していないプロジェクトの内容が届かないかは**未検証** |
-| `backlog.notification` | なし | 自分の通知のうち、**新しく追加されたもの**だけ | 既読・未読の変化、既存の ID のまま再び通知されたもの。購読しても通知を既読にはしない |
+| `backlog.notification` | なし | 自分の通知のうち、**新しく追加されたもの**だけ | 既読・未読の変化、既存の ID のまま再び通知されたもの。Logbutler は既読にする API を呼ばない(取得だけで既読にならないかは未実測。V29) |
 
 - activity の payload: `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`
 - notification の payload: `notification_id`・`reason`・`reason_name`・`project_key`・`issue_key`・`comment_id`・`sender_id`・`created`・`url`(課題を持たない通知では、課題とコメントの項目は無い)
 - Backlog のトークンが使えなくなると、stream は閉じ、再接続は HTTP 401 になる(クライアントがトークンを更新すれば続く)。参照しているプロジェクトに 403 / 404 が返ると、購読は forbidden で終わる
 - 同じ利用者が stream を何本も開くと、その本数だけ Backlog を呼ぶ(本数は制限しない)。運用者が特定の利用者の stream をすぐに止める手順は runbook 5-4
+- **Cloudflare の MCP Portal 経由の `events=true` は未検証**(P3。Portal が登録 URL のクエリを保つかを測っていない)。落ちる場合、Portal 経由では Events が使えず、直接の接続でだけ使える。Portal の登録に付ける前に [docs/manual-verification.md](docs/manual-verification.md) の P3 を確かめる
 - 実機での確認項目は `docs/manual-verification.md` の V28〜V32、有効化の手順は `plans/events-rollout.md`
 
 ## 開発

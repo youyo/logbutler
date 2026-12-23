@@ -234,7 +234,7 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 手順: Portal に `https://<domain>/mcp?toolsets=user&read_only=true` を登録して接続し、ツール一覧を見る。Workers Logs で、Portal からの `/mcp` リクエストの URL にクエリが付いているか、`resource` パラメータ(`/authorize` と `/token`)が正規 URL(クエリなし)で届いているかを確認する。
 - 期待結果: ツールが `user` の 3 個だけになる(クエリが保持されている)。認可・トークン取得も通る。
 - クエリが落ちる場合の代替案: toolset 別のパス(`/mcp/issue` など。resource 識別子が増えるため ADR 0008 では不採用)。判断を起票する。
-- 位置づけ(2026-12-23、[ADR 0023](adr/0023-skills-over-mcp.md) の追記): Portal の登録に `skills=true` などの opt-in を付ける**前の必須の確認**。マージの条件ではない。落ちたら代替を作らずに判断を起票する。`resource` はクエリ付きで届いても認可は通る(E2E で固定済み)ので、届いた形を記録すればよい。
+- 位置づけ(2026-12-23、[ADR 0022](adr/0022-events-backlog-activity.md) と [ADR 0023](adr/0023-skills-over-mcp.md) の追記): Portal の登録に `events=true` / `skills=true` の opt-in を付ける**前の必須の確認**。マージの条件ではない。落ちたら代替を作らずに判断を起票する。`resource` はクエリ付きで届いても認可は通る(E2E で固定済み)ので、届いた形を記録すればよい。
 - 結果: **未検証** ／ クエリ保持 [ はい / いいえ ] ／ 一覧のツール数 [ ] ／ `resource` [ ] ／ メモ:
 
 ### P4 Portal のクエリ(`optimize_context`、`codemode`)と Logbutler のクエリが衝突しないこと
@@ -357,12 +357,13 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 期待結果: (1) は見えないものを返さない。(2) は記録する(残るなら、通知の payload に旧プロジェクトの `issue_key` が届きうることを ADR 0022 に書く)。
 - 結果: (未実施。試せなかった項目は「合格」ではなく「未検証」と書く)
 
-### V29 `GET /notifications` が既読にしないこと(notification のマージの条件)
+### V29 `GET /notifications` が既読にしないこと(notification の有効化の条件)
 
-- 出典: ADR 0022(2026-12-21 の追記。cto 決裁 第 4 報)
-- 手順: `logbutler_notification_count`(`already_read=false`)→ `logbutler_notification_list` → もう一度 `logbutler_notification_count`(`already_read=false`)。
+- 出典: ADR 0022(2026-12-21 の追記。cto 決裁 第 4 報)と、同 2026-12-23 の追記(第 6 報)
+- 位置づけ: だれかが `backlog.notification` を購読する**前の必須の確認**。マージの条件ではない。既存のツールだけで測れる(`events=true` は要らない)。
+- 手順: `logbutler_notification_count`(`already_read=false`)→ `logbutler_notification_list` → もう一度 `logbutler_notification_count`(`already_read=false`)。測り終えるまで、Backlog の画面で通知を開かない。1 回目の count が 1 以上で、一覧に未読(`alreadyRead: false`)が 1 件以上あるときだけ有効(0 件なら「測れていない」)。
 - 期待結果: 2 回の count が同じ(取得しただけでは既読にならない)。違えば、notification を Events から外す。
-- 結果: (未実施)
+- 結果: **未実測**。マージの根拠は公式文書(既読にするのは別の API の `POST /notifications/markAsRead`。GET が既読にしないという明文は無い): https://developer.nulab.com/ja/docs/backlog/api/2/count-notification/ 、 https://developer.nulab.com/ja/docs/backlog/api/2/reset-unread-notification-count/
 
 ### V30 同じ課題に続けてコメントしたときの通知 ID の並び
 
@@ -451,7 +452,7 @@ Logbutler 本体(src)は長さを検証せず、Backlog の応答(`api_error` �
 | V26 | 山かっこのプレースホルダの GitHub での描画(仕様の U5) | ADR 0019 |
 | V27 | Portal の「ツール名が 40 文字を超える」警告が消えること | ADR 0020 |
 | V28 | 認可マトリクス(プロジェクトから外れたあとの `/notifications` を含む) | ADR 0022 |
-| V29 | `GET /notifications` が既読にしない(notification のマージの条件) | ADR 0022 |
+| V29 | `GET /notifications` が既読にしない(notification の有効化の条件) | ADR 0022 |
 | V30 | 同じ課題に続けてコメントしたときの通知 ID の並び | ADR 0022 |
 | V31 | Portal 経由の `events/stream` で `Mcp-Name` の不一致が出ない | ADR 0022 |
 | V32 | Portal が `subscriptions/listen` を呼ぶか | ADR 0022 |

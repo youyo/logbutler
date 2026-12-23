@@ -179,6 +179,30 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 4. Deploy を再開する: `gh workflow enable Deploy -R <下流の owner/repo>`。必要なら workflow_dispatch で、戻した版を改めてデプロイする
 5. 上の 1〜7 の確認をもう一度する
 
+### Events とスキルの有効化: 順番とすぐ止める条件
+
+`events=true`(ADR 0022)と `skills=true`(ADR 0023)は、既定では無効。デプロイしただけでは何も変わらない。有効化は次の順に行い、前の段が通るまで次へ進まない。各段の手順と確認リストは `plans/events-rollout.md`。
+
+1. 戻し先を控える(上の「デプロイの前に」)
+2. デプロイの直後、opt-in なしで上の 1〜7 を確かめる。`events` と `skills` の capability が出ないことも見る
+3. opt-in なしのまま、既存のツールで測る: V29(`backlog.notification` を購読する前の必須の確認)、P3(Portal 経由で opt-in を付ける前の必須の確認)、V28 のうち手元のアカウントで測れるもの
+4. 運用者だけで 1 つずつ: `skills=true` → `backlog.activity` の `scope=project` → `backlog.notification`(V29 が合格のときだけ)→ `scope=space`(段 3b が入っているときだけ)
+5. 全員への有効化は、4 がすべて通ったあと、承認を別に取ってから
+
+**すぐ止める条件**(1 つでも当たったら、先へ進まずに止める):
+
+| 起きたこと | 止め方 |
+|---|---|
+| opt-in なしの接続で、再認可を求められる・401 が増える・ツールの数が変わる・エラー率が上がる | リリース全体を戻す(上のロールバック) |
+| ログやイベントに、トークン・件名・コメント・名前が出た | Events を止めて、ロールバックする。セキュリティの問題として upstream に報告する(公開の issue に値を書かない) |
+| 見えないはずのプロジェクトや、他人宛ての内容が届いた | Events を止めて、upstream に報告する。`scope=space` で起きたなら、段 3b の変更を revert する |
+| 取得や購読で、通知の未読の件数が減った | notification を購読しない。有効化を広げない |
+| Backlog の 429 でふだんのツールが止まった、数秒おきの再接続や 401 を繰り返す | URL から `events=true` を外す。15 分で止まらなければロールバックする |
+| Portal 経由で 400 / -32020 が出た、または再認可・再接続・設定の更新のあとにクエリが落ちた | Portal 経由では有効にしない。upstream に報告する |
+| 診断ログに、`events_check` の `truncated`・`out_of_order`(段 3b のあとは `invalid_project` も)や、`events_stream_end` の理由 `order_violation` が毎回出る | 有効化を広げずに、upstream に報告する |
+
+「Events を止める」は、URL から `events=true` を外すこと。既に開いている stream は最大 15 分続く(最悪の停止時間は、ロールバックの反映 + 15 分)。特定の利用者の stream をすぐに止める方法は 5-4。
+
 ### デプロイ後の実 Backlog 確認(`mise run test:live`、任意)
 
 デプロイ済みの Worker と実 Backlog に対して全ツールを呼ぶスイート(`test/live/`)。`mise run test` と CI には含まれない。実 Backlog に書き込むので、**テスト用のプロジェクトを用意して**から実行する。
@@ -226,7 +250,7 @@ Portal に登録するときの注意:
 
 - 認証方式は **OAuth(DCR による自動登録)+ Require user auth** にする。各ユーザーが Portal の Connect から自分の Backlog アカウントで認可する(Portal のコールバック `https://<portal-host>/servers-callback` が DCR の `redirect_uri` として登録される)。
 - **Access の Managed OAuth は有効にしない**。公式ドキュメントが「自前の OAuth を持つサーバーには使わない」と明記しており、Logbutler は自前の OAuth 認可サーバーである。
-- サーバー URL は `https://<domain>/mcp`。ツールを絞るなら `?toolsets=...&read_only=true`(Portal がクエリを保持するかは未検証。manual-verification の P3)。
+- サーバー URL は `https://<domain>/mcp`。ツールを絞るなら `?toolsets=...&read_only=true`、Events やスキルを使うなら `events=true` / `skills=true`(Portal がクエリを保持するかは未検証。opt-in を付ける前に manual-verification の P3 を確かめる)。
 
 確認項目は manual-verification の「Portal を使う場合」(P1〜P5)。
 
