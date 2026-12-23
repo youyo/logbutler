@@ -9,7 +9,7 @@
 
 - MCP には Skills extension(SEP-2640、`io.modelcontextprotocol/skills`、Final)がある。`skills/list`・`skills/get`・`resources/read` で `skill://<name>/SKILL.md` を配る
 - `@modelcontextprotocol/server` 2.6.0(段 2 で導入済み。ADR 0022 の追記)に `ext/skills`(`SkillsExtension`・`skillEntry`・`memorySkillFiles` など。experimental)がある
-- Cloudflare MCP Server Portals は Skills over MCP を中継する(URI にサーバー ID を前置きする)。Claude Code と claude.ai のコネクタが受け取る
+- Cloudflare MCP Server Portals は Skills over MCP を中継する(URI にサーバー ID を前置きする)。Claude Code と claude.ai のコネクタが受け取る(いずれも公式ドキュメントの記述。実機では未確認。V33)
 
 ## 利用者の決定(2026-12-21、leader 経由)
 
@@ -101,7 +101,7 @@
 
 ## 独立レビュー(決裁とは別の記録)
 
-マージ前に lead が記入する(verifier・Sol・Carbon の指摘と採否)。
+verifier・Sol・Carbon の指摘と採否。
 
 | # | レビュー | 指摘 | 採否 | 反映 |
 |---|---|---|---|---|
@@ -117,8 +117,8 @@
 
 ## 追記(2026-12-23): P3 を測らずにマージする
 
-- **経緯**: P3 は利用者の Portal で測る予定だったが、測定に使う個人の Backlog の契約が無くなり、測れなくなった
-- **利用者の承認**: P3 が外れると「Portal 経由では使えない機能が main に残る」ことを示したうえで、公式文書を根拠に #16・#17・#18 をマージし、会社の環境で確かめる案を選んだ。本番へのリリースと有効化の承認は、これとは別に取る
+- **経緯**: P3 はマージの前に Portal で測る予定だったが、測定に使える環境が用意できなかった
+- **利用者の承認**: P3 が外れると「Portal 経由では使えない機能が main に残る」ことを示したうえで、公式文書を根拠に #16・#17・#18 をマージし、下流の環境で確かめる案を選んだ。本番へのリリースと有効化の承認は、これとは別に取る
 - **cto の決裁 第 6 報(C)**: 利用者がこの危険を受け入れること、クエリ付きの `resource` の E2E を入れること、「Portal 経由の opt-in は未検証」と明記することを条件に認めた
 - **P3 の位置づけ**: マージの条件から外し、Portal 経由で `skills=true` を有効にする前の必須の確認にする。落ちたら代替を作らずに再上申する。直接の接続では使えるので、自動では revert しない
 - **根拠と限界**: Cloudflare の文書(https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/ )は、元の URL に接続すると書いているが、クエリを保つとは明記していない。認可の側は、`/authorize` と `/token` の `resource` がクエリ付きの URL でも通ることを E2E で固定した(`test/e2e/client-control.test.ts`)。実際の Portal が何を送るかは未確認

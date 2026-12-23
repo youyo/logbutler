@@ -34,7 +34,7 @@ export const issueInvestigate: SkillDoc = {
    - 関連課題: \`logbutler_issue_related_list\`
    - 子課題: \`logbutler_issue_list\` に \`parent_issue_ids\`(課題の数値の \`id\`。キーではない)と \`detail=summary\` を渡す。孫まで見るなら \`include_descendants=true\`。
    - 添付: \`logbutler_issue_attachment_list\` で名前とサイズを見る。中身が要るときだけ \`logbutler_issue_attachment_download\` を呼ぶ(base64 で返り、最大 20 MB と大きい)。
-   - コメントが多いとき: \`logbutler_issue_comment_list\` の \`count\` と \`offset\` で順に読む。
+   - コメントが多いとき: \`logbutler_issue_comment_list\` の \`count\` と \`offset\` で順に読む。\`count\` + \`offset\` は 100 まで(新しい順で 100 件より古いコメントは、このツールでは読めない)。
 5. 運用規約を採用しているプロジェクトでは、\`logbutler_project_conventions\` を読み、案件や優先度の意味に照らして解釈する。
 
 ## まとめ方
