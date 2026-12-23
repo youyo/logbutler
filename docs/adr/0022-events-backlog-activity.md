@@ -64,7 +64,7 @@ Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontex
 - クエリが無いときは、既存の E2E と `tools_list.json` がテスト無変更で通ること
 - 応答を読み切らずにストリームで返すのは、Events が有効で、かつ `events/stream` のときだけ
 - 止め方の主は「ロールバック + stream の上限時間」。サーバー側の即時停止(KV のフラグ)は入れない。Portal の URL からクエリを外すのは補助の手段
-- Portal がクエリ付き URL を保持するか(manual-verification の P3)を、段 3 の着手前のゲートにする
+- Portal がクエリ付き URL を保持するか(manual-verification の P3)を、段 3 の着手前のゲートにする(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
 
 ### 進め方
 - 段 1: `/mcp` を server 2.3.1 の `createMcpHandler` へ移す(ADR 0021)
@@ -180,13 +180,13 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 本文と上の追記は書き換えない。上と食い違う点は、この追記が優先する。
 
 ### P3 のゲートの位置(訂正)
-- 「進め方」の P3 の位置を、日付つきで次のとおり直す: **P3 は段 3 の着手前ではなく、段 3 の PR をマージする前のゲートにする(2026-12-21、cto)**。
+- 「進め方」の P3 の位置を、日付つきで次のとおり直す: **P3 は段 3 の着手前ではなく、段 3 の PR をマージする前のゲートにする(2026-12-21、cto)**。(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
 - 代わりに、opt-in の判定(`events=true` のクエリの解釈)は `src/mcp/opt-in.ts` の `parseOptIn` 1 か所に閉じ込める。P3 が落ちてクエリ以外の方法に変えるときは、ここを作り直せば済む。不正な値・綴り違い(`event=` など)・重複は、`toolsets` と同じく 400 `invalid_query`。
 
 ### 決裁(第 4 報と追補 1・2)の要点
 - **イベントは 2 種類**。どちらも description に beta と書き、delivery は push だけ(`poll` と `webhook` を出さない)。
   - `backlog.activity`: `scope` は必須で、受けるのは `project` だけ(`space` は `argument_error`。段 3b の別 PR で入れる)。`project_keys` は必須で最大 5。`categories`(9 種。`other` は選べない)と `activity_type_ids` は任意で、AND で絞る。空の配列や、絞った結果が空になる組み合わせは `argument_error`。
-  - `backlog.notification`: 自分の通知のうち「新しく追加されたもの」だけ。引数は取らない。既読化の API は呼ばない。**GET が既読にしないことの確認は、notification を main に入れる条件**(未確認なら、この PR から notification を外す)。
+  - `backlog.notification`: 自分の通知のうち「新しく追加されたもの」だけ。引数は取らない。既読化の API は呼ばない。**GET が既読にしないことの確認は、notification を main に入れる条件**(未確認なら、この PR から notification を外す)。(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
 - **payload は許可リスト**。activity は `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`。notification は `notification_id`・`reason`・`reason_name`・`project_key`・`issue_key`・`comment_id`・`sender_id`・`created`・`url`(課題を持たない reason では省く)。reason の名前は公式の 14 種を unit で固定し、それ以外は `unknown_N`。
 - **cursor** は署名しない。版・イベント名・正規化した arguments・space と利用者のハッシュ・取得元ごとの位置を持つ。合わない・壊れた cursor は、Backlog を呼ぶ前に invalidParams(黙って「今から」に戻さない)。null は「今から」で、0 件でも null でない cursor を返す。eventId は activity が `<space>:activity:<project id>:<activity id>`(project id を残す。追補 1)、notification が `<space>:notification:<利用者のハッシュ>:<notification id>`。
 - **走査**:
@@ -249,7 +249,7 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 
 ### 未検証の前提(追加。manual-verification の V28〜V32)
 - V28 認可マトリクス(既存の P3 の次に見る。プロジェクトから外れたあとの `/notifications` を含む)
-- V29 `GET /notifications` は既読にしない(**notification のマージの条件**)
+- V29 `GET /notifications` は既読にしない(**notification のマージの条件**)(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
 - V30 同じ課題に続けてコメントしたときの通知 ID の並び
 - V31 Portal 経由の `events/stream` で `Mcp-Name` の不一致(400 / -32020)が出ない
 - V32 Portal が `subscriptions/listen` を呼ぶか。呼ぶなら、待ち続けずに接続を続けるか
@@ -261,7 +261,7 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - 認可マトリクスを、権限の変更後と再接続にも広げる。漏れたら稼働中の stream も止められること → 採用(V28 にプロジェクトから外れたあとの `/notifications`。即時の停止は runbook 5-4 の連携解除。参加の解除やロールの変更のあとは、配信中の 403/404 で購読を終える)
   - 「全部の更新」は保証できない。覆う範囲の表とベストエフォートを明記 → 採用(README の Events の節)
   - notifications の ID が増えるとは限らない → 採用(並びを仮定しない走査。V30)
-  - 「既読化しない」は仮説 → 採用(V29 を notification のマージの条件にした)
+  - 「既読化しない」は仮説 → 採用(V29 を notification のマージの条件にした)(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
   - payload は両方とも許可リスト → 採用
   - 例外(2.6.0)の検証の指摘 → 段 2(#14)と上の追記で扱った
 - Carbon の指摘(Events とステートレス)の採否は次のとおり。すべて採った。条件を変える 4 点(最大寿命 15 分、notification は閉じずに読み飛ばす、同時 stream 数は制限しない、listen のハングを塞ぐ)は、cto が追補 1 で承認した。
@@ -302,7 +302,7 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - opt-in の綴り違いは、決めた綴り(squash して `event` / `events`)との一致だけを 400 にする。`event` で始まるだけのキー(`events_enabled` など)は無視する(ADR 0008)。判定は `src/mcp/opt-in.ts` の `misspelledOptInKey` にまとめた(#16 の skills も同じ扱い)。
   - 購読の状態が無いとき(SDK の順序では起きないはず)は、stream が終わる種類(`unsupported`)の EventsError にする(`missingSubscriptionState`)。
 - **足したテスト**: 1 回の check が 100 件を超えて返したとき(250 件)、activity・notification とも全件が届く(E2E)。別の利用者の cursor は Backlog を呼ぶ前に拒否する(unit は `test/unit/events-cursor.test.ts` の「利用者(space)が違う」、E2E を追加)。
-- **マージの前提(変えない)**: P3、V29、Carbon のレビュー、修正後の head で CI と verifier が通ること、Sol の再確認、#16 のあとの rebase は衝突の解消だけ、利用者のマージの承認。
+- **マージの前提(変えない)**: P3、V29(この 2 つは **2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)、Carbon のレビュー、修正後の head で CI と verifier が通ること、Sol の再確認、#16 のあとの rebase は衝突の解消だけ、利用者のマージの承認。
 
 ### Sol の再確認(2026-12-21、e22efcc。決裁とは別の意見)と採否
 - 判定: **条件付き**。前回の 5 つの解除条件のうち 3 つは満たし、2 つは条件付きで満たす。
@@ -346,3 +346,28 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 - **verifier**: PASS。
 - **Sol(`openai/gpt-6.1-sol`)**: 条件付き。指摘 1(`project` の欠けた・壊れた項目を space の eventId で配らない)と 2(メタデータが届きうることと、忙しいスペースの truncated の明記)を採った(上の「PR #18 のレビュー後の修正」)。位置の更新・ページの境界・cursor の分離は、段 3a の共有のコード(`scanActivities`・cursor の束縛)とテストで固定済みのため、変更なし。
 - **Carbon**(agy の Carbon モデル): 条件付き。採否は段 3a の追記の「Carbon のレビュー(PR #17・#18)と採否」にまとめた。#18 に効くのは指摘 1(space の cursor も取得元のキー 1 つだけを `hasExactPositionKeys` で受け付ける)・指摘 2(`2026_DEV` のようなキーのアクティビティも scope=space で配る。unit で固定)・指摘 5(共有のコード)で、段 3a を merge で取り込んだ。
+
+## 追記(2026-12-23): P3 と V29 を測らずにマージする
+本文と上の追記は書き換えない(変更した行には短い注だけを付けた)。上と食い違う点は、この追記が優先する。
+
+- **経緯**: P3 と V29 はマージの前に測る予定だったが、測定に使える環境が用意できなかった
+- **利用者の承認**: P3 が外れると「Portal 経由では使えない機能が main に残る」ことを示されたうえで、P3 と V29 を測らずに、公式文書を根拠に #16・#17・#18 をマージし、下流の環境で確かめる案を選んだ。本番へのリリースと有効化の承認は、これとは別に取る
+- **cto の決裁 第 6 報**: P3 と V29 を「マージの条件」から「有効化の条件」に移す
+  - **P3**: Portal 経由で `events=true` を有効にする前の必須の確認にする。落ちたら代替を作らずに再上申する。直接の接続では使えるので、自動では revert しない
+  - **V29**: 公式文書をマージの根拠として認める。実測は、`backlog.notification` を購読する前の必須の確認に移す。既存のツール 3 回(count、list、count)で測れるので、`events=true` は要らない。未読の件数が減ったら、notification を Events から外して再上申する
+- **上書きした前の決裁**:
+  - 「P3 はマージ前のゲート」(第 3 報の「段 3 の着手前のゲート」を、2026-12-21 に改めたもの)
+  - 「V29 が未確認なら notification を外す」(第 4 報・第 5 報)
+- **V29 の根拠と限界**(2026-12-23 に日本語版で確認):
+  - https://developer.nulab.com/ja/docs/backlog/api/2/count-notification/ : `alreadyRead` は「お知らせ一覧で確認したかどうかの条件。お知らせ数のリセットを実行すると既読になります。」
+  - https://developer.nulab.com/ja/docs/backlog/api/2/reset-unread-notification-count/ : リセットは `POST /api/v2/notifications/markAsRead` で、「このAPIは未読のお知らせすべての`alreadyRead`を`true`にします。」
+  - つまり、既読にするのは別の API だと書いてある。Events が呼ぶのは `GET /api/v2/notifications` だけで、この POST は呼ばない。ただし、**GET が既読にしないという明文は無い**
+- **P3 の根拠と限界**: ADR 0023 の同じ日の追記と同じ。`/authorize` と `/token` の `resource` がクエリ付きの URL でも通ることは E2E で固定した(`test/e2e/client-control.test.ts`)。実際の Portal が何を送るかは未確認
+- 有効化の順番は `plans/events-rollout.md`、すぐ止める条件は `docs/runbook.md` の「Events とスキルの有効化: 順番とすぐ止める条件」
+
+### 独立レビュー(2026-12-23、main を統合した 2361ba3。決裁とは別の意見)と採否
+- **verifier**: PASS。指摘はすべて文書とコメントで、採用した(README の「見られないもの」に未検証の断り、切断の検知を確認リストに追加、runbook 5-4 の「すぐに止める」の前提が未確認であること、`project_keys` の上限のコメント)。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。マージを止める確定した不具合は無い。前回の 2 条件は、`truncated` は満たす、配信の保証の明記は Sol からは未確認(README と上の「レビュー後の修正」にあることを確かめた)。
+  - マージの前: Sol が読めなかった部分の裏付け(位置の不正なキー、解決のキーの不一致、`?constructor=1`、重複、Events とスキルの 4 通り)→ 対応する unit / E2E があることを確かめた。コードの変更は無い。
+  - 有効化の前: 漏えいの封じ込めの手順、未検証の対象に広げないこと、配信中の権限の剥奪、最終の構成・15 分超の再接続・停止手順の実測 → **すべて採用**(runbook と `plans/events-rollout.md`)。
+  - 既知の点: 切断のときに応答待ちだった最後の fetch の結果は処理されうる(`withStop` は次の呼び出しを始めないだけ)。

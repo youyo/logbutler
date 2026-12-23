@@ -1,5 +1,5 @@
 /**
- * `/mcp` の URL クエリによる opt-in の解釈(ADR 0008 / 0022)。**opt-in の判定はこの 1 か所に閉じ込める**
+ * `/mcp` の URL クエリによる opt-in の解釈(ADR 0008 / 0022 / 0023)。**opt-in の判定はこの 1 か所に閉じ込める**
  * (cto の条件。Portal がクエリを落とすと分かったとき〈manual-verification の P3〉に、クエリ以外の方法へ
  * 作り直す範囲を小さくするため)。呼び出し側は `parseOptIn` の結果だけを見て、クエリを直接読まない。
  *
@@ -12,27 +12,35 @@ import { QueryError } from "../errors";
 export interface OptIn {
   /** MCP Events(`backlog.activity` / `backlog.notification`。ADR 0022)を宣言する。 */
   events: boolean;
+  /** スキルの配信(MCP の Skills extension。ADR 0023)。 */
+  skills: boolean;
 }
 
-/** opt-in のキー → OptIn の項目。キーを足すときは、ここに 1 行足す。 */
-const OPT_IN_KEYS = { events: "events" } as const satisfies Record<keyof OptIn, string>;
+/** opt-in のキー → OptIn の項目。キーを足すときは、ここと MISSPELLINGS に足す。 */
+const OPT_IN_KEYS = { events: "events", skills: "skills" } as const satisfies Record<
+  keyof OptIn,
+  string
+>;
 
 /** 小文字にして `_` `-` 空白を除く(registry.ts の toolsets / read_only の綴り違いの判定と同じ正規化)。 */
 const squash = (key: string) => key.toLowerCase().replace(/[_\-\s]/g, "");
 
 /**
  * 綴り違いとみなす綴り(squash 後) → 正しいキー。決めた綴りとの一致だけを見る(cto 決裁 第 5 報)。
- * `event` で始まるだけのキー(`events_enabled` `eventsource` など)は、関係のないクエリとして無視する(ADR 0008)。
+ * Map にするのは、`constructor` のような組み込みの名前のキーを綴り違いと取り違えないため。
+ * `event` `skill` で始まるだけのキー(`events_enabled` `eventsource` `skillset` など)は、関係のないクエリとして無視する(ADR 0008)。
  */
-const MISSPELLINGS: Readonly<Record<string, string>> = {
-  event: OPT_IN_KEYS.events,
-  events: OPT_IN_KEYS.events,
-};
+const MISSPELLINGS: ReadonlyMap<string, string> = new Map([
+  ["event", OPT_IN_KEYS.events],
+  ["events", OPT_IN_KEYS.events],
+  ["skill", OPT_IN_KEYS.skills],
+  ["skills", OPT_IN_KEYS.skills],
+]);
 
 /** `key` が opt-in のキーの綴り違いなら正しいキーを返す。正しいキーそのもの・関係のないキーは undefined。 */
 export function misspelledOptInKey(key: string): string | undefined {
   if ((Object.values(OPT_IN_KEYS) as string[]).includes(key)) return undefined;
-  return MISSPELLINGS[squash(key)];
+  return MISSPELLINGS.get(squash(key));
 }
 
 function rejectMisspelledKeys(params: URLSearchParams): void {
@@ -57,5 +65,8 @@ function parseFlag(params: URLSearchParams, key: string): boolean {
 export function parseOptIn(url: URL): OptIn {
   const params = url.searchParams;
   rejectMisspelledKeys(params);
-  return { events: parseFlag(params, OPT_IN_KEYS.events) };
+  return {
+    events: parseFlag(params, OPT_IN_KEYS.events),
+    skills: parseFlag(params, OPT_IN_KEYS.skills),
+  };
 }

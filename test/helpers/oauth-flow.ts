@@ -126,9 +126,14 @@ export interface TokenSet {
 }
 
 /** /register → /authorize(同意)→ Backlog(モック)→ /callback → /token を通しで行う。 */
-export async function runAuthorizationFlow(target: FlowTarget = DEFAULT_TARGET) {
+export async function runAuthorizationFlow(
+  target: FlowTarget = DEFAULT_TARGET,
+  /** /authorize と /token に送る resource(既定は `<origin>/mcp`)。 */
+  opts: { resource?: string } = {},
+) {
   assertNotPastFakeClock();
   const { origin } = target;
+  const resource = opts.resource ?? `${origin}/mcp`;
   const clientId = await registerClient(undefined, target);
   const { verifier, challenge } = await pkcePair();
   const jar = new CookieJar();
@@ -141,7 +146,7 @@ export async function runAuthorizationFlow(target: FlowTarget = DEFAULT_TARGET) 
     state: "client-state-1",
     code_challenge: challenge,
     code_challenge_method: "S256",
-    resource: `${origin}/mcp`,
+    resource,
   }).toString();
 
   const consent = await target.fetch(authorizeUrl.toString());
@@ -179,7 +184,7 @@ export async function runAuthorizationFlow(target: FlowTarget = DEFAULT_TARGET) 
       client_id: clientId,
       redirect_uri: CLIENT_REDIRECT,
       code_verifier: verifier,
-      resource: `${origin}/mcp`,
+      resource,
     }),
   });
 
