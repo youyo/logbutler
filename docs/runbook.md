@@ -201,6 +201,13 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 | Portal 経由で 400 / -32020 が出た、または再認可・再接続・設定の更新のあとにクエリが落ちた | Portal 経由では有効にしない。upstream に報告する |
 | 診断ログに、`events_check` の `truncated`・`out_of_order`(段 3b のあとは `invalid_project` も)や、`events_stream_end` の理由 `order_violation` が毎回出る | 有効化を広げずに、upstream に報告する |
 
+**情報が漏れたとき**(トークン・本文・見えないはずの内容・他人宛ての内容)は、URL から外すだけでは足りない(直接の接続と、開いている stream には効かない)。続けて次を行う。担当者は、有効化の前に決めておく。
+
+1. リリース全体を戻す(上のロールバック)
+2. 影響した利用者の grant を消し、Backlog 側の連携も解除する(5-4)。トークンが出たなら、Backlog 側の連携解除で失効させる
+3. 出てしまったログの閲覧を絞り、消せるものは消す
+4. 即時の停止は保証できない(最悪の停止時間は下)。配ったデータは取り消せない
+
 「Events を止める」は、URL から `events=true` を外すこと。既に開いている stream は最大 15 分続く(最悪の停止時間は、ロールバックの反映 + 15 分)。特定の利用者の stream をすぐに止める方法は 5-4。
 
 ### デプロイ後の実 Backlog 確認(`mise run test:live`、任意)
@@ -318,7 +325,7 @@ pnpm exec wrangler kv key delete "<キー>" --binding OAUTH_KV -c wrangler.deplo
 grant を消すと、そのユーザーの MCP トークンは使えなくなり、リフレッシュもできない(再認可が必要)。Backlog 側の権限も取り消すなら、Backlog の個人設定で、そのアプリケーションの連携を解除してもらう。
 全員を無効にしたい場合は、Backlog のアプリケーションを削除する(以降の Backlog トークン更新はすべて失敗する)か、`BACKLOG_CLIENT_SECRET` を変更する。
 
-**稼働中の Events の stream(ADR 0022)は、grant を消しても止まらない**。OAuthProvider がトークンを確かめるのは要求の開始時の 1 回だけなので、既に開いている `events/stream` は、要求の中に持っている Backlog トークンで最大 15 分(stream の最大寿命)配信を続ける。すぐに止めるには、grant の削除に加えて、Backlog 側の連携も解除する(上のとおり個人設定での連携解除か、Backlog のアプリケーションの削除)。Backlog のトークンが使えなくなれば、次の check で Backlog が 401 を返し、stream は切れる(再接続は HTTP 401 になる)。
+**稼働中の Events の stream(ADR 0022)は、grant を消しても止まらない**。OAuthProvider がトークンを確かめるのは要求の開始時の 1 回だけなので、既に開いている `events/stream` は、要求の中に持っている Backlog トークンで最大 15 分(stream の最大寿命)配信を続ける。早く止めるには、grant の削除に加えて、Backlog 側の連携も解除する(解除した時点で発行済みのトークンが 401 になるかは**未確認**。ならなければ最大 15 分続く。上のとおり個人設定での連携解除か、Backlog のアプリケーションの削除)。Backlog のトークンが使えなくなれば、次の check で Backlog が 401 を返し、stream は切れる(再接続は HTTP 401 になる)。
 
 ### 5-5. 障害時の切り分け
 

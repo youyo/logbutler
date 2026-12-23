@@ -337,3 +337,10 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - つまり、既読にするのは別の API だと書いてある。Events が呼ぶのは `GET /api/v2/notifications` だけで、この POST は呼ばない。ただし、**GET が既読にしないという明文は無い**
 - **P3 の根拠と限界**: ADR 0023 の同じ日の追記と同じ。`/authorize` と `/token` の `resource` がクエリ付きの URL でも通ることは E2E で固定した(`test/e2e/client-control.test.ts`)。実際の Portal が何を送るかは未確認
 - 有効化の順番は `plans/events-rollout.md`、すぐ止める条件は `docs/runbook.md` の「Events とスキルの有効化: 順番とすぐ止める条件」
+
+### 独立レビュー(2026-12-23、main を統合した 2361ba3。決裁とは別の意見)と採否
+- **verifier**: PASS。指摘はすべて文書とコメントで、採用した(README の「見られないもの」に未検証の断り、切断の検知を確認リストに追加、runbook 5-4 の「すぐに止める」の前提が未確認であること、`project_keys` の上限のコメント)。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。マージを止める確定した不具合は無い。前回の 2 条件は、`truncated` は満たす、配信の保証の明記は Sol からは未確認(README と上の「レビュー後の修正」にあることを確かめた)。
+  - マージの前: Sol が読めなかった部分の裏付け(位置の不正なキー、解決のキーの不一致、`?constructor=1`、重複、Events とスキルの 4 通り)→ 対応する unit / E2E があることを確かめた。コードの変更は無い。
+  - 有効化の前: 漏えいの封じ込めの手順、未検証の対象に広げないこと、配信中の権限の剥奪、最終の構成・15 分超の再接続・停止手順の実測 → **すべて採用**(runbook と `plans/events-rollout.md`)。
+  - 既知の点: 切断のときに応答待ちだった最後の fetch の結果は処理されうる(`withStop` は次の呼び出しを始めないだけ)。

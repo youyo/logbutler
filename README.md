@@ -122,7 +122,7 @@ Logbutler のツールを上手に使うための手順書(スキル。日本語
 
 | イベント | 引数 | 届く範囲 | 届かないもの |
 |---|---|---|---|
-| `backlog.activity` | `scope`(必須。いまは `project` だけ)、`project_keys`(必須、1〜5 個)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント) | 指定しないプロジェクト、利用者が見られないもの。`categories` を指定したときは、その外の種類(`categories` で選べない `other` は、絞り込みが無いときだけ `category: "other"` で届く)。`scope=space`(スペース全体)は次の段で入れる予定で、参加していないプロジェクトの内容が届かないかは**未検証** |
+| `backlog.activity` | `scope`(必須。いまは `project` だけ)、`project_keys`(必須、1〜5 個)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント) | 指定しないプロジェクト。利用者が Backlog で見られないものも届かない想定だが、Backlog の API が返さないことに頼っていて、実環境では**未検証**(V28)。`categories` を指定したときは、その外の種類(`categories` で選べない `other` は、絞り込みが無いときだけ `category: "other"` で届く)。`scope=space`(スペース全体)は次の段で入れる予定で、参加していないプロジェクトの内容が届かないかは**未検証** |
 | `backlog.notification` | なし | 自分の通知のうち、**新しく追加されたもの**だけ | 既読・未読の変化、既存の ID のまま再び通知されたもの。Logbutler は既読にする API を呼ばない(取得だけで既読にならないかは未実測。V29) |
 
 - activity の payload: `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`
