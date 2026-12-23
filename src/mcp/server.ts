@@ -1,6 +1,13 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { SERVER_NAME, SERVER_VERSION } from "../server-info";
-import { type RegisterDeps, registerTools, type ToolConfig, type ToolDefinition } from "./registry";
+import { createSkillsExtension } from "../skills/extension";
+import {
+  type RegisterDeps,
+  registerTools,
+  selectTools,
+  type ToolConfig,
+  type ToolDefinition,
+} from "./registry";
 import { ALL_TOOLS } from "./tools";
 
 export interface McpServerDeps extends RegisterDeps {
@@ -8,6 +15,8 @@ export interface McpServerDeps extends RegisterDeps {
   toolConfig?: ToolConfig;
   /** テスト用。省略時は ALL_TOOLS。 */
   tools?: readonly ToolDefinition[];
+  /** スキルの配信(`/mcp?skills=true`。ADR 0023)。省略時は無効で、resources も extensions も広告しない。 */
+  skills?: boolean;
 }
 
 /**
@@ -16,17 +25,30 @@ export interface McpServerDeps extends RegisterDeps {
  * `tools.listChanged` は広告しない。McpServer の既定(true)のままだと、2026-07-28 のクライアントが送る
  * `subscriptions/listen` に SDK が終わらない SSE を返し、POST の応答を読み切る apiHandler が待ち続ける。
  * ツールの一覧は URL クエリと binding で要求ごとに決まり、接続中に変わらないので、変更の通知は要らない。
+ * スキル(ADR 0023)も同じで、本文はデプロイでしか変わらず、出し分けは接続 URL で決まる。
  */
 export function createMcpServer(deps: McpServerDeps): McpServer {
+  const tools = deps.tools ?? ALL_TOOLS;
+  const toolConfig = deps.toolConfig ?? { toolsets: "all", readOnly: false };
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: { listChanged: false } } },
+    {
+      // スキルが resources のテンプレートを登録すると、McpServer は resources.listChanged: true を既定で広告する。
+      // tools と同じ理由(subscriptions/listen の SSE を閉じさせる)で false を先に入れる。subscribe は広告しない。
+      // skills が無効なら resources のキーそのものを出さない(既存の E2E と広告を変えない)。
+      capabilities: deps.skills
+        ? { tools: { listChanged: false }, resources: { listChanged: false } }
+        : { tools: { listChanged: false } },
+      ...(deps.skills
+        ? {
+            // スキルは、その要求で実際に公開されるツールで出し分ける(ALL_TOOLS では判定しない)。
+            extensions: [
+              createSkillsExtension(new Set(selectTools(tools, toolConfig).map((t) => t.name))),
+            ],
+          }
+        : {}),
+    },
   );
-  registerTools(
-    server,
-    deps.tools ?? ALL_TOOLS,
-    deps.toolConfig ?? { toolsets: "all", readOnly: false },
-    deps,
-  );
+  registerTools(server, tools, toolConfig, deps);
   return server;
 }

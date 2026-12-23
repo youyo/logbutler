@@ -6,6 +6,7 @@ import type { Env } from "../env";
 import { QueryError } from "../errors";
 import { baseUrl, MCP_PATH, protectedResourceMetadataUrl } from "../urls";
 import { createMcpHandler } from "./http-handler";
+import { type OptIn, parseOptIn } from "./opt-in";
 import { parseToolConfig } from "./registry";
 import { callMcpHandler } from "./request-body";
 import { createMcpServer } from "./server";
@@ -39,10 +40,14 @@ export function createMcpApiHandler(): Required<Pick<ExportedHandler<Env>, "fetc
         ? ALL_TOOLS
         : ALL_TOOLS.filter((t) => !REQUIRES_UPLOAD_BUCKET.has(t.name));
 
-      // toolsets / read_only は接続 URL のクエリで決まる(ADR 0008)。不正な値は 400 で理由を返す。
+      // toolsets / read_only と opt-in の機能(skills。ADR 0023)は接続 URL のクエリで決まる(ADR 0008)。
+      // 不正な値は 400 で理由を返す。
       let toolConfig: ReturnType<typeof parseToolConfig>;
+      let optIn: OptIn;
       try {
-        toolConfig = parseToolConfig(new URL(request.url).searchParams, tools);
+        const url = new URL(request.url);
+        toolConfig = parseToolConfig(url.searchParams, tools);
+        optIn = parseOptIn(url);
       } catch (e) {
         if (!(e instanceof QueryError)) throw e;
         return new Response(
@@ -63,6 +68,7 @@ export function createMcpApiHandler(): Required<Pick<ExportedHandler<Env>, "fetc
             spaceHost: env.BACKLOG_SPACE_HOST,
             tools,
             toolConfig,
+            skills: optIn.skills,
             // 冪等キャッシュは OAUTH_KV の `idem:` 接頭辞のキーに置く（ADR 0005）。
             idempotency: { kv: env.OAUTH_KV, userId: props.backlogUserId },
             // 状態一覧のキャッシュは OAUTH_KV の `statuses:` 接頭辞のキーに置く（ADR 0016）。
