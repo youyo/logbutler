@@ -236,7 +236,7 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - 次の check は、前の check が終わってから `#scheduleCheck` が間隔ぶんの setTimeout を置く(:2042-2048、`#check` の最後で次を予約 :2074)。check は重ならない(E2E で固定)。`hasMore` を返さないので、即時の再 check は無い(:1849 の `pagesOn`)。
   - k 回目の通常の check は開始から k × 間隔より後。加えて各 fetch の前に締め切りを見る(`withDeadline`。過ぎていたら Backlog を呼ばずに切断)ので、Backlog を呼べる check は ceil(寿命 / 間隔) 回まで(期限ちょうどの check は呼ばない)。
   - `BacklogClient` は fetch の前に回数を数える(`src/backlog/client.ts:177-178`)ので、401・429・失敗した呼び出しも 1 回に数える。式は `src/events/lifetime.ts` の `activityCallBreakdown` / `notificationCallBreakdown`(内訳: 解決・開始時・通常)。
-- **終わらせ方(Sol 3)**: 締め切り・stream の中の 401・予算切れで `server.close()` したとき、SSE の本文が終わり、そのあと Backlog を呼ばないことを E2E で固定した。クライアントが本文を cancel したときも同じ。各 fetch の前に締め切りを見て、check の途中で過ぎたら残りのページを呼ばない。予算切れの経路は、テスト用のコード引数 `callBudgetOverride` で上限を下げて通す。
+- **終わらせ方(Sol 3)**: 締め切り・stream の中の 401・予算切れで `server.close()` したとき、SSE の本文が終わり、そのあと Backlog を呼ばないことを E2E で固定した。クライアントが本文を cancel したときも同じ。各 fetch の前に、stream が閉じていないか(cancel・終了。SDK が check に渡す `ctx.signal` と、拡張が切ったかどうか。`withStop`)と締め切りを見て、check の途中で当たったら残りのページ・残りのプロジェクトを呼ばない。応答待ちの fetch は中断しない。この中断は Backlog の失敗として記録も連続エラーへの加算もせず、cursor を進めない(check の途中の cancel は、2026-12-23 の verifier の指摘で直した。それまでは残りを呼んでいた)。予算切れの経路は、テスト用のコード引数 `callBudgetOverride` で上限を下げて通す。
 - **429(Sol 4)**: 空の結果では cursor を進めない(同じ cursor を返す。待ちのあいだの更新も、あとで届く)。**429 は連続エラー(5 回)に数えない**。待ちは間隔の 2〜8 倍で、そのあいだ Backlog を呼ばないこと、寿命が 15 分で切れることで、呼び出しは抑えられるため。成功した check で、429 の回数と連続エラーの回数をともに 0 に戻す。
 - **配信の保証(Sol 5。再確認で文言を強めた)**: ベストエフォートで、**欠落しないことは保証しない**。
   - `truncated: true` は、検出できた打ち切りや欠落の可能性の知らせ(ページ上限、notification の並びの崩れ、不正な ID を捨てた)。**`false` でも欠落が無いとは保証しない**。
@@ -287,6 +287,9 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   5. 配信の保証の明記 → 採用(README と本 ADR)
   6. 読み切らずに流す判定の E2E → 採用
 - **Carbon**(agy の Carbon モデル): 利用枠の上限で未実施。回復後に実施し、採否をここに追記する。→ 実施した。採否は下の「Carbon のレビュー(PR #17・#18)と採否」。
+- **verifier(2026-12-23)**: 次の 2 点を指摘。どちらも採る。
+  1. check の途中でクライアントが切断しても、その check の残りの Backlog 呼び出しが続く → 各 fetch の前に stream が閉じていないかも見る(上の「終わらせ方」)。activity(2 プロジェクト)と notification の E2E で固定した。
+  2. `scope=project` のプロジェクトの解決が、応答の `projectKey` と要求したキーを照合していない(数字だけのキーは `GET /projects/<キー>` で ID と解釈され、別のプロジェクトを購読するおそれがある。Backlog が数字だけのキーを許すかは未確認)→ 一致しなければ `argument_error`(Backlog の応答は文面に入れない)。E2E で固定した。
 
 ### cto 決裁 第 5 報(2026-12-21、PR #17 の最終技術レビュー。条件付き承認)
 - **lead の判断 4 点を承認**:
