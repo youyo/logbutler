@@ -106,6 +106,32 @@ Logbutler のツールを上手に使うための手順書(スキル。日本語
 - (公式ドキュメントの記述。実機では未確認)Team / Enterprise のプランでは、組織の管理者が「Skills over MCP」を有効にするまで使えない(2027-01-21 から既定で有効)
 - Portal 経由では URI にサーバー ID が前置きされる(公式ドキュメントの記述。`skill://<サーバー ID>/guide/SKILL.md`)。見え方(V33・V34)は未検証([実機確認リスト](docs/manual-verification.md))
 
+## Events(beta。`events=true` で opt-in)
+
+接続 URL に `events=true` を付けると(`/mcp?events=true`)、MCP Events(SEP-3415)で Backlog の更新を **push** で受け取れる(ADR 0022)。付けなければ Events は宣言されず、`events/*` は未対応のまま。不正な値(`events=yes`)・綴り違い(`event=true`)・重複は 400。
+
+- **beta**。仕様・SDK とも実験的で、形が変わりうる
+- 届け方は push だけ(`events/stream`。`events/poll` と webhook は出さない)。Logbutler は 30 秒ごとに、**利用者自身の Backlog の権限で** Backlog を確かめる
+- **ベストエフォート**。stream は最大 15 分(MCP トークン・Backlog トークンの期限が早ければそこまで)で閉じる。クライアントは最後の cursor で再接続すると、その続きから受け取れる。切れていたあいだの取りこぼしを防げるかは、再接続と Backlog の履歴の保持範囲しだい
+- payload は**最小の項目**だけ(件名・本文・コメント・名前・メールアドレスは無い)。詳しい内容はツールで引く
+- 配信の保証(ベストエフォート。**欠落しないことは保証しない**):
+  - `notifications/events/active` の `truncated: true` は、検出できた打ち切りや欠落の可能性の知らせ(1 回の確認で読む上限に達した、通知の並びが崩れていて先へ進めなかった、Backlog が不正な ID を返したので捨てた)。**`false` でも欠落が無いとは限らない**
+  - 再接続しても、欠落が必ず取り戻せるとは限らない(Backlog の履歴の保持範囲・stream の寿命・読む上限による)
+  - 再接続で同じイベントが再び届きうる。クライアントは `eventId` で重複を除く
+  - cursor を付けずに購読したときの「今から」は、購読を始めたときに観測した位置。それより前の更新は届かない
+
+| イベント | 引数 | 届く範囲 | 届かないもの |
+|---|---|---|---|
+| `backlog.activity` | `scope`(必須。いまは `project` だけ)、`project_keys`(必須、1〜5 個)、`categories`(任意。`issue` `wiki` `file` `git` `pull_request` `project_member` `milestone` `status` `document`)、`activity_type_ids`(任意。`categories` と AND) | 指定したプロジェクトのアクティビティ(課題・Wiki・ファイル・Git・プルリクエスト・メンバー・マイルストーン・状態・ドキュメント) | 指定しないプロジェクト。利用者が Backlog で見られないものも届かない想定だが、Backlog の API が返さないことに頼っていて、実環境では**未検証**(V28)。`categories` を指定したときは、その外の種類(`categories` で選べない `other` は、絞り込みが無いときだけ `category: "other"` で届く)。`scope=space`(スペース全体)は次の段で入れる予定で、参加していないプロジェクトの内容が届かないかは**未検証** |
+| `backlog.notification` | なし | 自分の通知のうち、**新しく追加されたもの**だけ | 既読・未読の変化、既存の ID のまま再び通知されたもの。Logbutler は既読にする API を呼ばない(取得だけで既読にならないかは未実測。V29) |
+
+- activity の payload: `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`
+- notification の payload: `notification_id`・`reason`・`reason_name`・`project_key`・`issue_key`・`comment_id`・`sender_id`・`created`・`url`(課題を持たない通知では、課題とコメントの項目は無い)
+- Backlog のトークンが使えなくなると、stream は閉じ、再接続は HTTP 401 になる(クライアントがトークンを更新すれば続く)。参照しているプロジェクトに 403 / 404 が返ると、購読は forbidden で終わる
+- 同じ利用者が stream を何本も開くと、その本数だけ Backlog を呼ぶ(本数は制限しない)。運用者が特定の利用者の stream をすぐに止める手順は runbook 5-4
+- **Cloudflare の MCP Portal 経由の `events=true` は未検証**(P3。Portal が登録 URL のクエリを保つかを測っていない)。落ちる場合、Portal 経由では Events が使えず、直接の接続でだけ使える。Portal の登録に付ける前に [docs/manual-verification.md](docs/manual-verification.md) の P3 を確かめる
+- 実機での確認項目は `docs/manual-verification.md` の V28〜V32、有効化の手順は `plans/events-rollout.md`
+
 ## 開発
 
 

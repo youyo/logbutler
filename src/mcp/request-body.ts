@@ -19,9 +19,18 @@ const tooLarge = () =>
     headers: { "Content-Type": "application/json" },
   });
 
+export interface CallMcpHandlerOptions {
+  /**
+   * パースできた本文を SDK に渡す前に見る(`events/stream` の開始前の検査。ADR 0022)。
+   * 応答を返したら SDK を呼ばずにそれを返す。
+   */
+  beforeHandle?: (parsedBody: unknown) => Promise<Response | undefined>;
+}
+
 export async function callMcpHandler(
   handler: McpRouteHandler,
   request: Request,
+  options: CallMcpHandlerOptions = {},
 ): Promise<Response> {
   if (request.method !== "POST" || request.body === null) return handler.fetch(request);
 
@@ -39,6 +48,8 @@ export async function callMcpHandler(
     // 壊れた JSON は SDK に判断させる（本文は読み終えているので作り直す）。
     return handler.fetch(new Request(request, { body: text }));
   }
+  const early = await options.beforeHandle?.(parsedBody);
+  if (early) return early;
   return handler.fetch(request, { parsedBody });
 }
 

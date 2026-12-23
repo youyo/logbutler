@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import type { EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { SERVER_NAME, SERVER_VERSION } from "../server-info";
 import { createSkillsExtension } from "../skills/extension";
 import {
@@ -17,6 +18,8 @@ export interface McpServerDeps extends RegisterDeps {
   tools?: readonly ToolDefinition[];
   /** スキルの配信(`/mcp?skills=true`。ADR 0023)。省略時は無効で、resources も extensions も広告しない。 */
   skills?: boolean;
+  /** MCP Events(ADR 0022 段 3a)。`/mcp?events=true` のときだけ api-handler が要求ごとに作って渡す。 */
+  events?: EventsExtension;
 }
 
 /**
@@ -30,6 +33,13 @@ export interface McpServerDeps extends RegisterDeps {
 export function createMcpServer(deps: McpServerDeps): McpServer {
   const tools = deps.tools ?? ALL_TOOLS;
   const toolConfig = deps.toolConfig ?? { toolsets: "all", readOnly: false };
+  const extensions = [
+    ...(deps.events ? [deps.events] : []),
+    // スキルは、その要求で実際に公開されるツールで出し分ける(ALL_TOOLS では判定しない)。
+    ...(deps.skills
+      ? [createSkillsExtension(new Set(selectTools(tools, toolConfig).map((t) => t.name)))]
+      : []),
+  ];
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
@@ -39,14 +49,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       capabilities: deps.skills
         ? { tools: { listChanged: false }, resources: { listChanged: false } }
         : { tools: { listChanged: false } },
-      ...(deps.skills
-        ? {
-            // スキルは、その要求で実際に公開されるツールで出し分ける(ALL_TOOLS では判定しない)。
-            extensions: [
-              createSkillsExtension(new Set(selectTools(tools, toolConfig).map((t) => t.name))),
-            ],
-          }
-        : {}),
+      ...(extensions.length > 0 ? { extensions } : {}),
     },
   );
   registerTools(server, tools, toolConfig, deps);

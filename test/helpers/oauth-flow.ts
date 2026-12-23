@@ -250,6 +250,8 @@ export function modernRequest(
     url?: string;
     headers?: Record<string, string | null>;
     meta?: Record<string, unknown>;
+    /** 送り先(既定はテストの wrangler 設定の Worker)。Events の間隔を短くした Worker などに差し替える。 */
+    fetch?: FlowTarget["fetch"];
   } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = {
@@ -266,7 +268,7 @@ export function modernRequest(
     if (v === null) delete headers[k];
     else headers[k] = v;
   }
-  return worker.fetch(opts.url ?? MCP_URL, {
+  return (opts.fetch ?? worker.fetch)(opts.url ?? MCP_URL, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -283,5 +285,25 @@ export function modernRequest(
         },
       },
     }),
+  });
+}
+
+/**
+ * `events/*` 用の modernRequest。server 2.6.0 は `params.name` を持つ `events/*` に `Mcp-Name` を求める(400 / -32020)ので、
+ * `params.name` から自動で付ける(`opts.headers` で上書き・削除できる)。modernRequest の既定は変えない
+ * (Mcp-Name が無いときの 400 を確かめる既存のテストが、付かないことを前提にしているため)。
+ */
+export function eventsRequest(
+  accessToken: string | null,
+  method: `events/${string}`,
+  params: Record<string, unknown> = {},
+  opts: Parameters<typeof modernRequest>[3] = {},
+): Promise<Response> {
+  return modernRequest(accessToken, method, params, {
+    ...opts,
+    headers: {
+      ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+      ...opts.headers,
+    },
   });
 }

@@ -64,7 +64,7 @@ Cloudflare MCP server portals が、MCP Events 拡張(SEP-3415、`io.modelcontex
 - クエリが無いときは、既存の E2E と `tools_list.json` がテスト無変更で通ること
 - 応答を読み切らずにストリームで返すのは、Events が有効で、かつ `events/stream` のときだけ
 - 止め方の主は「ロールバック + stream の上限時間」。サーバー側の即時停止(KV のフラグ)は入れない。Portal の URL からクエリを外すのは補助の手段
-- Portal がクエリ付き URL を保持するか(manual-verification の P3)を、段 3 の着手前のゲートにする
+- Portal がクエリ付き URL を保持するか(manual-verification の P3)を、段 3 の着手前のゲートにする(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
 
 ### 進め方
 - 段 1: `/mcp` を server 2.3.1 の `createMcpHandler` へ移す(ADR 0021)
@@ -175,3 +175,172 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
 
 ### 本 PR に入れない既知の不具合
 - 2026-07-28 の `subscriptions/listen` に SDK が終わらない SSE を返し、apiHandler が POST の応答を読み切ろうとして待ち続ける。McpServer が `tools.listChanged: true` を広告しているため。server 2.3.1 でも再現する(段 1 からの既存の不具合)ので、cto の決裁どおり段 2 には入れず、別の PR(`fix/mcp-subscriptions-listen`、#15)で listChanged を広告しない形で直す。
+
+## 追記(2026-12-21): 段 3a の方式の見直し(cto 決裁 第 4 報と追補 1・2)と実装
+本文と上の追記は書き換えない。上と食い違う点は、この追記が優先する。
+
+### P3 のゲートの位置(訂正)
+- 「進め方」の P3 の位置を、日付つきで次のとおり直す: **P3 は段 3 の着手前ではなく、段 3 の PR をマージする前のゲートにする(2026-12-21、cto)**。(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
+- 代わりに、opt-in の判定(`events=true` のクエリの解釈)は `src/mcp/opt-in.ts` の `parseOptIn` 1 か所に閉じ込める。P3 が落ちてクエリ以外の方法に変えるときは、ここを作り直せば済む。不正な値・綴り違い(`event=` など)・重複は、`toolsets` と同じく 400 `invalid_query`。
+
+### 決裁(第 4 報と追補 1・2)の要点
+- **イベントは 2 種類**。どちらも description に beta と書き、delivery は push だけ(`poll` と `webhook` を出さない)。
+  - `backlog.activity`: `scope` は必須で、受けるのは `project` だけ(`space` は `argument_error`。段 3b の別 PR で入れる)。`project_keys` は必須で最大 5。`categories`(9 種。`other` は選べない)と `activity_type_ids` は任意で、AND で絞る。空の配列や、絞った結果が空になる組み合わせは `argument_error`。
+  - `backlog.notification`: 自分の通知のうち「新しく追加されたもの」だけ。引数は取らない。既読化の API は呼ばない。**GET が既読にしないことの確認は、notification を main に入れる条件**(未確認なら、この PR から notification を外す)。(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
+- **payload は許可リスト**。activity は `activity_id`・`type`・`type_name`・`category`・`project_key`・`created`・`created_user_id`・参照(`issue_key`・`wiki_id`・`repository_name`・`pull_request_number`)・`url`。notification は `notification_id`・`reason`・`reason_name`・`project_key`・`issue_key`・`comment_id`・`sender_id`・`created`・`url`(課題を持たない reason では省く)。reason の名前は公式の 14 種を unit で固定し、それ以外は `unknown_N`。
+- **cursor** は署名しない。版・イベント名・正規化した arguments・space と利用者のハッシュ・取得元ごとの位置を持つ。合わない・壊れた cursor は、Backlog を呼ぶ前に invalidParams(黙って「今から」に戻さない)。null は「今から」で、0 件でも null でない cursor を返す。eventId は activity が `<space>:activity:<project id>:<activity id>`(project id を残す。追補 1)、notification が `<space>:notification:<利用者のハッシュ>:<notification id>`。
+- **走査**:
+  - activity は desc で読み、位置の ID 以下に届いたら止める。ID が降順でなければ、配らずに閉じる(terminated / unsupported)。
+  - notification は ID の並びに頼って新着を決めない(追補 1)。位置より大きい ID を新着、以下を既知として読み飛ばす。新着の無いページ・短いページ・ページ上限で止め、位置は見た ID の最大値へ進める。新着より前に既知の ID が現れたら、件数だけを診断ログに出す(クライアントには出さない)。次のページへ進むのは、ページの中の ID が降順のときだけ(下の「レビュー後の修正」)。
+  - 取得の失敗は位置を進めず、error 通知を出して次の間隔で再試行する。ページ上限に達したら、取れた分を配り、位置を最新へ進め、`truncated: true` を付ける(Carbon の指摘 2 のライブロックを避ける)。
+- **寿命**: 締め切りは、MCP トークンの期限(`ctx.auth.expiresAt`。秒)、Backlog トークンの期限(`backlogExpiresAt`。ミリ秒)、最大寿命 **15 分**(追補 1)のうち最も早い時刻。check の間隔は 30 秒。間隔と寿命はコードの引数(`createAuthorizationServer(env, { events })`)で注入し、環境変数にしない(ADR 0008)。
+- **予算**(ADR 0006。PR #17 のレビューで数え直した。下の「レビュー後の修正」): check の回数 C = ceil(寿命 / 間隔) = 30、1 回の check で取得元 1 つあたり最大 3 ページ。activity = P(解決)+ P × 3(開始時の check)+ (C − 1) × P × 3(通常の check)= P + C × P × 3(P はプロジェクト数。P = 5 で 455)、notification = 3 + (C − 1) × 3 = C × 3 = 90。401・429・失敗した呼び出しも 1 回と数える。stream 用の Backlog クライアントは `maxRetries: 0` で、この値を `maxApiCalls` にする。超えたら切断する。取得の失敗が 5 回続いても切断する(429 は数えない)。`hasMore` は使わない(SDK が間隔を待たずに次の check を呼び、式から外れるため)。
+- **429**: push は `nextPollMs` を見ないので、closure に「次に呼んでよい時刻」(間隔の 2 倍から倍々、8 倍まで)を持ち、それまでの check は Backlog を呼ばずに同じ cursor で空の結果を返す。stream は終わらせない。開始時で cursor が無いときだけ resourceExhausted。
+- **401**: SSE を開く前に、stale の印と `backlogExpiresAt` を見る。当たれば、開始時に Backlog が 401 を返したときと同じく、HTTP 401 + `WWW-Authenticate`(既存の経路)。stream の中の 401 は、stale の印を書き終えてから切断する。再接続は開く前の検査で HTTP 401 になり、クライアントがトークンを更新する。
+- **403/404**: 開始時(プロジェクトの解決)は SSE の前に forbidden / notFound。配信中は購読全体を forbidden で終える(terminated)。
+- **例外とログ**: onSubscribe と check の例外は、固定文の EventsError に丸める(Backlog の文面・値を出さない)。`onerror` は種類だけを出す。診断ログは `events_stream_start` / `events_stream_end`(終了の理由・check の回数)/ `events_check`(状態コード・位置が進んだか・truncated・既知の ID の件数)だけ。
+- **listen**: `subscriptions/listen` は、`tools.listChanged` を広告しないこと(#15)で待ち続けない。`events=true` でも同じことを E2E で固定した。
+
+### 利用者の決定(2026-12-21、leader 経由)
+- **B5(受け入れる危険)を承認**: 同時購読の数を制限しない。購読の寿命は最大 15 分。購読の寿命の仕組み(止め方ごとの止まるまでの時間)は利用者に説明済み。
+  - 要求ごとに EventsExtension を作るので、SDK の `maxSubscriptions` は効かない。同じ利用者が stream を何本も開くと、その本数に比例して Backlog の呼び出しが増える(1 本あたり最大は上の予算の式)。
+- **B6(`scope=space`)は実測なしで入れる**(利用者の決定。cto は追補 2 で、案 1 と案 2 の両方を条件に承認)。
+  - 段 3a(この PR)は `scope=project` と notification だけ。`scope=space` は直後の別 PR(段 3b)にする。
+  - 段 3b では、README とイベントの description に「参加していないプロジェクトの内容が届くかは未検証」と書く。
+  - 届きうる項目は payload の項目: `project_key`、`issue_key`、種類、利用者 ID、Wiki の id、リポジトリ名、URL。
+  - 認可マトリクスで漏れが見つかったら、space の PR を revert し、既存ツールの問題として上申する。
+
+### 「ステートレスのまま」の答えと、その 3 つの制約(Carbon の指摘 4-1)
+永続の状態(Durable Objects・購読用の KV・cron)は増やさず、サーバーの構成はステートレスのまま。ただし `events/stream` の間は、接続ごとに Worker がメモリ上で check を回す長い接続になる。そのため次の 3 つが制約になる。
+1. サーバー側で、同じ利用者の同時 stream の本数を制限できない。Backlog の呼び出しは本数に比例する(B5 で受け入れた)。
+2. 切断のあいだの取りこぼしを防げるかは、クライアントと Portal が cursor で再接続するかと、Backlog の履歴の保持範囲で決まる。届くかどうかはベストエフォート。
+3. KV への書き込みは、stream の中の 401 で置く既存の stale の印(`backlog-stale:`)だけ。購読の状態のための新しいキーは増やさない。
+
+### 既知の制約
+- **既存の ID のまま再び通知されたものは、新着として配られない**(notification は ID が位置より大きいものだけを新着とするため)。
+- notification は既読・未読の変化を追わない。
+- 1 回の check で配る件数は、SDK の `maxEvents`(100)では絞られない。最大は プロジェクト数 × 3 ページ × 100 件。
+- payload の形に合わない値(Backlog の応答の想定外の形)は、SDK が黙って捨てる。出せる項目は、形を検証したものだけ。
+- stream の止まるまでの時間: ロールバックの反映 + 最大 15 分。稼働中の stream をすぐに止めるには、grant の削除に加えて Backlog 側の連携解除が要る(runbook 5-4)。
+- `argument_error` は、Events の上では invalidParams(-32602)に `data.code = "argument_error"` を付けて返す。スキーマで弾く値(`scope=space` など)は SDK の -32602 のままで、`data.code` は付かない。
+- `backlog.activity` で `categories` も `activity_type_ids` も指定しなければ、選べない種類(type 17 と未知の type)も `category: "other"` で届く。指定したときは Backlog に `activityTypeId[]` を渡し、Backlog が絞らずに返しても、外の種類は配らない(位置は進める)。
+- POST の応答を読み切る apiHandler の読み取りの期限・上限(上の追記で段 3 に回した、旧版レーンのバッチ + `notifications/cancelled` で待ち続ける既知の残り)は、**この PR でも扱っていない**。この PR が読み切らずに流すのは、`events=true` で本文が単独の `events/stream` の要求の SSE だけ。JSON-RPC のバッチは、2026-07-28 レーンでは SDK が 400 / -32600 で拒否し、旧版レーンには Events が無い(-32601)ので、開く前の検査を迂回して `events/stream` に届く経路は無い(E2E で固定)。
+
+### レビュー後の修正(2026-12-21、PR #17 の verifier と Sol の指摘)
+- **notification の並び(Sol 1)**: 公式の説明(https://developer.nulab.com/docs/backlog/api/2/get-notification/ と日本語版 https://developer.nulab.com/ja/docs/backlog/api/2/get-notification/)には、`order` が `asc` / `desc` で既定が `desc` とあるだけで、**何を基準に並べるかは書かれていない**。そこで次のようにした。
+  - 要求には `order=desc` を明示する。
+  - ページの中で ID が降順でなければ、次のページ(`maxId` = そのページの最小の ID)へは進まない。取れた分は配り、位置は見た最大の ID へ進め、続きを読むはずだった(新着があり満杯の)ページなら `truncated: true` を付ける。崩れた箇所の数は診断ログ(`out_of_order`)にだけ出す。
+  - 「今から」は `order=desc` の 1 ページ(100 件)を読んで、その最大の ID で決める(呼び出しは 1 回。先頭が最大とは限らないため。cto 決裁 第 5 報で、先頭 1 件から改めた)。
+- **予算の数え直し(Sol 2)**: 次は SDK 2.6.0 のソースで確かめた(`node_modules/@modelcontextprotocol/server/dist/ext/events/index.mjs`)。
+  - 開始時の check は `StreamSet.open` の中で即時に 1 回(:1946)。
+  - 次の check は、前の check が終わってから `#scheduleCheck` が間隔ぶんの setTimeout を置く(:2042-2048、`#check` の最後で次を予約 :2074)。check は重ならない(E2E で固定)。`hasMore` を返さないので、即時の再 check は無い(:1849 の `pagesOn`)。
+  - k 回目の通常の check は開始から k × 間隔より後。加えて各 fetch の前に締め切りを見る(`withDeadline`。過ぎていたら Backlog を呼ばずに切断)ので、Backlog を呼べる check は ceil(寿命 / 間隔) 回まで(期限ちょうどの check は呼ばない)。
+  - `BacklogClient` は fetch の前に回数を数える(`src/backlog/client.ts:177-178`)ので、401・429・失敗した呼び出しも 1 回に数える。式は `src/events/lifetime.ts` の `activityCallBreakdown` / `notificationCallBreakdown`(内訳: 解決・開始時・通常)。
+- **終わらせ方(Sol 3)**: 締め切り・stream の中の 401・予算切れで `server.close()` したとき、SSE の本文が終わり、そのあと Backlog を呼ばないことを E2E で固定した。クライアントが本文を cancel したときも同じ。各 fetch の前に、stream が閉じていないか(cancel・終了。SDK が check に渡す `ctx.signal` と、拡張が切ったかどうか。`withStop`)と締め切りを見て、check の途中で当たったら残りのページ・残りのプロジェクトを呼ばない。応答待ちの fetch は中断しない。この中断は Backlog の失敗として記録も連続エラーへの加算もせず、cursor を進めない(check の途中の cancel は、2026-12-23 の verifier の指摘で直した。それまでは残りを呼んでいた)。予算切れの経路は、テスト用のコード引数 `callBudgetOverride` で上限を下げて通す。
+- **429(Sol 4)**: 空の結果では cursor を進めない(同じ cursor を返す。待ちのあいだの更新も、あとで届く)。**429 は連続エラー(5 回)に数えない**。待ちは間隔の 2〜8 倍で、そのあいだ Backlog を呼ばないこと、寿命が 15 分で切れることで、呼び出しは抑えられるため。成功した check で、429 の回数と連続エラーの回数をともに 0 に戻す。
+- **配信の保証(Sol 5。再確認で文言を強めた)**: ベストエフォートで、**欠落しないことは保証しない**。
+  - `truncated: true` は、検出できた打ち切りや欠落の可能性の知らせ(ページ上限、notification の並びの崩れ、不正な ID を捨てた)。**`false` でも欠落が無いとは保証しない**。
+  - 再接続しても、欠落が必ず取り戻せるとは限らない(Backlog の履歴の保持範囲、寿命、ページ上限による)。
+  - 再接続で同じイベントが再び届きうるので、クライアントは `eventId` で重複を除く。
+  - 初回の「今から」は、購読を始めたときに観測した位置。それより前の更新は届かない。
+- **読み切らずに流す判定(Sol 6)**: `events=true` のとき、`events/stream` 以外の応答(`tools/call`・`events/list`)が有限で読み切れることを E2E で固定した。
+- **不正な ID と削除(verifier)**: 安全な整数でない ID は捨てて、件数を診断ログ(`invalid_ids`)に出す(位置が NaN にならない)。捨てた check には `truncated: true` を付ける(Sol の再確認。activity と notification の両方)。activity で最新の ID が位置より小さい(削除など)ときは、閉じずに診断ログ(`behind_position`)だけに出す。閉じると再接続を繰り返すため。
+- **ログ(verifier)**: 診断ログに、値・トークン・cursor の中身(トークン・space のホスト・プロジェクトのキー・Backlog の文面)が出ないことを、console を spy する E2E で確かめた。
+
+### 未検証の前提(追加。manual-verification の V28〜V32)
+- V28 認可マトリクス(既存の P3 の次に見る。プロジェクトから外れたあとの `/notifications` を含む)
+- V29 `GET /notifications` は既読にしない(**notification のマージの条件**)(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
+- V30 同じ課題に続けてコメントしたときの通知 ID の並び
+- V31 Portal 経由の `events/stream` で `Mcp-Name` の不一致(400 / -32020)が出ない
+- V32 Portal が `subscriptions/listen` を呼ぶか。呼ぶなら、待ち続けずに接続を続けるか
+
+### 独立レビュー(第 4 報の案。決裁とは別の意見)と採否
+- 判定: Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル。読み取りだけ許可)は、どちらも条件付きの賛成。
+- Sol の指摘(第 4 報の上申に添付したもの)の採否:
+  - space モードのゲートは、全員への有効化の前では遅い。本番で初めて許す前に置く → 採用(段 3a は `scope=project` だけ。space は別 PR)。ただし Sol の案 2(サーバー側の許可フラグ)は ADR 0008 と衝突するので採らない(PR の分割をコード上のゲートにした)
+  - 認可マトリクスを、権限の変更後と再接続にも広げる。漏れたら稼働中の stream も止められること → 採用(V28 にプロジェクトから外れたあとの `/notifications`。即時の停止は runbook 5-4 の連携解除。参加の解除やロールの変更のあとは、配信中の 403/404 で購読を終える)
+  - 「全部の更新」は保証できない。覆う範囲の表とベストエフォートを明記 → 採用(README の Events の節)
+  - notifications の ID が増えるとは限らない → 採用(並びを仮定しない走査。V30)
+  - 「既読化しない」は仮説 → 採用(V29 を notification のマージの条件にした)(**2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)
+  - payload は両方とも許可リスト → 採用
+  - 例外(2.6.0)の検証の指摘 → 段 2(#14)と上の追記で扱った
+- Carbon の指摘(Events とステートレス)の採否は次のとおり。すべて採った。条件を変える 4 点(最大寿命 15 分、notification は閉じずに読み飛ばす、同時 stream 数は制限しない、listen のハングを塞ぐ)は、cto が追補 1 で承認した。
+  - 1-1 `space` はコード上のゲート(別 PR)にする → 採用(段 3a は `scope: "project"` だけ)
+  - 1-2 ページ上限で位置を進めないとライブロック → 採用(位置を最新へ進め、`truncated`)
+  - 1-3 課題を持たない reason で payload を落とさない → 採用(`notification_id`・`reason`・`reason_name` 以外は任意。`url` は課題のときだけ)
+  - 1-4 通知の ID の並びが未検証のまま閉じるとループ → 採用(並びを仮定しない走査。V30)
+  - 1-5 cursor を space と利用者に結び付け、eventId の名前空間を分ける → 採用(activity の eventId には、追補 1 のとおり project id を残す)
+  - 4-1 ステートレスの答えに 3 つの制約を書く → 採用(上の節)
+  - 5-1 grant を消しても stream が残る・秒とミリ秒 → 採用(15 分・runbook 5-4・V28・秒→ミリ秒の変換と E2E)
+  - 5-2 `subscriptions/listen` のハング → 採用(#15 で listChanged を広告しない。-32601 で拒否する方式は採らない)
+  - 5-3 開始時の 401 の変換・429 の読み飛ばし・push だけの delivery → 採用
+  - 5-4 例外の文面を出さない・構造化ログ → 採用
+  - 5-5 Portal の `Mcp-Name`・間隔の注入・ADR の分け方 → 採用(V31、`createAuthorizationServer(env, { events })`、スキルは ADR 0023)。ただし `modernRequest` の既定は変えず、`events/*` 用に `eventsRequest`(`params.name` から `Mcp-Name` を付ける)を足した。`Mcp-Name` が無いときの 400 を確かめる既存の E2E(`mcp-2026.test.ts`)が、付かないことを前提にしているため。
+
+### 独立レビュー(PR #17。決裁とは別の意見)と採否
+- **verifier**: PASS(変異テスト 15 件。軽微な指摘のみ)。採ったもの: 安全な整数でない ID を捨てて数える、activity の最新の ID が位置より小さいときに閉じずにログだけ、診断ログに値が出ないことの E2E。
+- **Sol(`openai/gpt-6.1-sol`)**: 不可。6 点とも採った(上の「レビュー後の修正」)。
+  1. notification のページングで、並びが ID 順でないページの次へ進むと飛ばしうる → 採用(`order=desc` の明示、崩れたら次へ進まず truncated、「今から」は先頭 1 件)
+  2. 予算を SDK の check の予定に合わせて数え直す → 採用(C = ceil(寿命/間隔)、内訳、失敗も 1 回、check が重ならないことの E2E)
+  3. 終わらせ方の統合テスト → 採用(本文が終わる・そのあと呼ばない・cancel・各 fetch の前の締め切り)
+  4. 429 で cursor を進めない・連続エラーに数えるか → 採用(進めない。数えない)
+  5. 配信の保証の明記 → 採用(README と本 ADR)
+  6. 読み切らずに流す判定の E2E → 採用
+- **Carbon**(agy の Carbon モデル): 利用枠の上限で未実施。回復後に実施し、採否をここに追記する。→ 実施した。採否は下の「Carbon のレビュー(PR #17・#18)と採否」。
+- **verifier(2026-12-23)**: 次の 2 点を指摘。どちらも採る。
+  1. check の途中でクライアントが切断しても、その check の残りの Backlog 呼び出しが続く → 各 fetch の前に stream が閉じていないかも見る(上の「終わらせ方」)。activity(2 プロジェクト)と notification の E2E で固定した。
+  2. `scope=project` のプロジェクトの解決が、応答の `projectKey` と要求したキーを照合していない(数字だけのキーは `GET /projects/<キー>` で ID と解釈され、別のプロジェクトを購読するおそれがある。Backlog が数字だけのキーを許すかは未確認)→ 一致しなければ `argument_error`(Backlog の応答は文面に入れない)。E2E で固定した。
+
+### cto 決裁 第 5 報(2026-12-21、PR #17 の最終技術レビュー。条件付き承認)
+- **lead の判断 4 点を承認**:
+  - stream の中の 401・締め切り・予算切れ・連続エラーは、terminated を送らずに `server.close()` で切る。第 1 報で「staging で決める」とした点の結論。`forbidden` で終えると Portal が購読を恒久に終えるおそれがあり、切断なら cursor での再接続に任せられるため(Portal が実際に再接続するかは rollout の確認リスト)。
+  - activity で最新の ID が位置より小さいとき(削除など)は、閉じずに診断ログ(`behind_position`)だけに出す。第 3 報の「位置より後ろへ戻ったら閉じる」を、**この場合に限って**上書きする。ページの中・ページ間の順序違反は、従来どおり配らずに閉じる。
+  - `argument_error` は -32602(invalidParams)で返し、`data.code` に `argument_error` を入れる。
+  - `callBudgetOverride` はコードの引数(テストで予算切れの経路を通すため)。本番は既定のまま(式の値)で、環境変数にはしない。
+- **マージ前の修正**(この追記の時点で対応済み):
+  - notification の「今から」を、1 ページ読んで最大の ID にした(上の「レビュー後の修正」)。予算の式は変わらない。
+  - opt-in の綴り違いは、決めた綴り(squash して `event` / `events`)との一致だけを 400 にする。`event` で始まるだけのキー(`events_enabled` など)は無視する(ADR 0008)。判定は `src/mcp/opt-in.ts` の `misspelledOptInKey` にまとめた(#16 の skills も同じ扱い)。
+  - 購読の状態が無いとき(SDK の順序では起きないはず)は、stream が終わる種類(`unsupported`)の EventsError にする(`missingSubscriptionState`)。
+- **足したテスト**: 1 回の check が 100 件を超えて返したとき(250 件)、activity・notification とも全件が届く(E2E)。別の利用者の cursor は Backlog を呼ぶ前に拒否する(unit は `test/unit/events-cursor.test.ts` の「利用者(space)が違う」、E2E を追加)。
+- **マージの前提(変えない)**: P3、V29(この 2 つは **2026-12-23 に変更済み**。末尾の「追記(2026-12-23)」を見る)、Carbon のレビュー、修正後の head で CI と verifier が通ること、Sol の再確認、#16 のあとの rebase は衝突の解消だけ、利用者のマージの承認。
+
+### Sol の再確認(2026-12-21、e22efcc。決裁とは別の意見)と採否
+- 判定: **条件付き**。前回の 5 つの解除条件のうち 3 つは満たし、2 つは条件付きで満たす。
+- 求められた 2 点はどちらも採った:
+  1. 配信の保証の明記(ベストエフォートで欠落しないことは保証しない、`truncated: false` でも欠落が無いとは限らない、再接続で必ず取り戻せるとは限らない)→ README と上の「レビュー後の修正」に書いた。
+  2. 安全な整数でない ID を捨てた check に `truncated: true` を付ける(activity と notification)→ `src/events/scan.ts` で対応し、unit で固定した。
+- 補足: C = 30 は check の回数の**上限**で、実際の回数ではない(429 の待ち・締め切り・切断で減る)。455 と 90 は **Backlog の呼び出し**の上限で、Workers のサブリクエストの数とは別物(KV の stale の印の書き込みなどは含まない)。
+
+### Carbon のレビュー(2026-12-21、PR #17・#18。決裁とは別の意見)と採否
+- 判定: **#16・#17・#18 とも条件付き**。読み取りだけを許可して実施した。
+- 指摘 1(高): cursor の位置のキーの照合が `join(",")` の比較で、`{"10,11": n}` が 2 プロジェクトの購読を通り、過去のイベントの誤配信と壊れた cursor を起こしうる → **採用**。`hasExactPositionKeys`(`src/events/cursor.ts`)で要素ごとに比べる(数・各キーの一致・自分のキー)。activity は解決(Backlog)の前に、キーの数とプロジェクト ID の形(正の整数)も見る。notification は取得元のキー 1 つだけを受け付ける。`decodeCursor` は `__proto__` を拒否し、位置はプロトタイプを持たないオブジェクトにした。unit と E2E(Backlog の呼び出し 0 回)で固定した。
+- 指摘 2(高): `PROJECT_KEY_PATTERN` と課題キーの形が先頭の英字を必須にしていて、`2026_DEV` のようなキーで購読の拒否・通知の項目の欠落が起きる → **採用**。公式(Add Project の projectKey: 「Uppercase letters (A-Z), numbers (0-9) and underscore (_) can be used.」、https://developer.nulab.com/docs/backlog/api/2/add-project/ 。先頭の文字の制限は書かれていない)に合わせ、`/^[A-Z0-9_]+$/` と `/^([A-Z0-9_]+)-(\d+)$/` にした。cto 第 5 報の追補により、**文字の許可リストは保つ**(キーはエスケープせずに URL と eventId に入るため)。許可リストの外の文字(`/` `?` `#` `.` `%` `-`・空白・小文字・全角)を拒否することも unit で固定した。
+- 指摘 3(中): `scanNotifications` が、並びの崩れていないページで位置に届いても満杯なら次のページを読む → **採用**。並びが崩れておらず、ページの最小の ID が位置以下なら止める。過去の通知が 100 件以上で新着 1 件のとき、Backlog の呼び出しが 1 回で止まることを unit で固定した。予算の式は変わらない(上限は同じ)。
+- 指摘 4(中): #16 と #17 の確認項目の番号(V28・V29)の重複と、opt-in の unit テストの統合 → **lead と #16 の側で扱う**。#16 の確認項目は V33・V34 に改番する(#16 の作業者)。opt-in は、#16 のマージ後の rebase で `OPT_IN_KEYS` と `MISSPELLINGS` の表に `skills` を足す形で 1 つにまとめる(cto 第 5 報の追補で rebase の範囲を承認)。
+- 指摘 5(低): cursor つきの開始時の check の途中で締め切りを過ぎ、そのあと 429 が返ると、期限切れの SSE が開く → **採用**。429 の分岐で、開始時に `state.expired` か締め切りを過ぎていれば締め切りのエラーにする。unit で固定した。
+- 指摘 6(低): 2 プロジェクトの購読の E2E が無い、開始時の失敗の終了理由が `client_closed` になる → **採用**(#16 の `skills/get` の URI の正規化は #16 の側)。2 プロジェクトの位置がそれぞれ進み、片方の失敗で位置を進めない E2E を足した。開始時に失敗した stream の終わりのログの理由を `start_failed` にした(理由が決まっていなければ。forbidden・order_violation はそのまま)。
+
+## 追記(2026-12-23): P3 と V29 を測らずにマージする
+本文と上の追記は書き換えない(変更した行には短い注だけを付けた)。上と食い違う点は、この追記が優先する。
+
+- **経緯**: P3 と V29 はマージの前に測る予定だったが、測定に使える環境が用意できなかった
+- **利用者の承認**: P3 が外れると「Portal 経由では使えない機能が main に残る」ことを示されたうえで、P3 と V29 を測らずに、公式文書を根拠に #16・#17・#18 をマージし、下流の環境で確かめる案を選んだ。本番へのリリースと有効化の承認は、これとは別に取る
+- **cto の決裁 第 6 報**: P3 と V29 を「マージの条件」から「有効化の条件」に移す
+  - **P3**: Portal 経由で `events=true` を有効にする前の必須の確認にする。落ちたら代替を作らずに再上申する。直接の接続では使えるので、自動では revert しない
+  - **V29**: 公式文書をマージの根拠として認める。実測は、`backlog.notification` を購読する前の必須の確認に移す。既存のツール 3 回(count、list、count)で測れるので、`events=true` は要らない。未読の件数が減ったら、notification を Events から外して再上申する
+- **上書きした前の決裁**:
+  - 「P3 はマージ前のゲート」(第 3 報の「段 3 の着手前のゲート」を、2026-12-21 に改めたもの)
+  - 「V29 が未確認なら notification を外す」(第 4 報・第 5 報)
+- **V29 の根拠と限界**(2026-12-23 に日本語版で確認):
+  - https://developer.nulab.com/ja/docs/backlog/api/2/count-notification/ : `alreadyRead` は「お知らせ一覧で確認したかどうかの条件。お知らせ数のリセットを実行すると既読になります。」
+  - https://developer.nulab.com/ja/docs/backlog/api/2/reset-unread-notification-count/ : リセットは `POST /api/v2/notifications/markAsRead` で、「このAPIは未読のお知らせすべての`alreadyRead`を`true`にします。」
+  - つまり、既読にするのは別の API だと書いてある。Events が呼ぶのは `GET /api/v2/notifications` だけで、この POST は呼ばない。ただし、**GET が既読にしないという明文は無い**
+- **P3 の根拠と限界**: ADR 0023 の同じ日の追記と同じ。`/authorize` と `/token` の `resource` がクエリ付きの URL でも通ることは E2E で固定した(`test/e2e/client-control.test.ts`)。実際の Portal が何を送るかは未確認
+- 有効化の順番は `plans/events-rollout.md`、すぐ止める条件は `docs/runbook.md` の「Events とスキルの有効化: 順番とすぐ止める条件」
+
+### 独立レビュー(2026-12-23、main を統合した 2361ba3。決裁とは別の意見)と採否
+- **verifier**: PASS。指摘はすべて文書とコメントで、採用した(README の「見られないもの」に未検証の断り、切断の検知を確認リストに追加、runbook 5-4 の「すぐに止める」の前提が未確認であること、`project_keys` の上限のコメント)。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。マージを止める確定した不具合は無い。前回の 2 条件は、`truncated` は満たす、配信の保証の明記は Sol からは未確認(README と上の「レビュー後の修正」にあることを確かめた)。
+  - マージの前: Sol が読めなかった部分の裏付け(位置の不正なキー、解決のキーの不一致、`?constructor=1`、重複、Events とスキルの 4 通り)→ 対応する unit / E2E があることを確かめた。コードの変更は無い。
+  - 有効化の前: 漏えいの封じ込めの手順、未検証の対象に広げないこと、配信中の権限の剥奪、最終の構成・15 分超の再接続・停止手順の実測 → **すべて採用**(runbook と `plans/events-rollout.md`)。
+  - 既知の点: 切断のときに応答待ちだった最後の fetch の結果は処理されうる(`withStop` は次の呼び出しを始めないだけ)。
