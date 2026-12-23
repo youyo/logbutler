@@ -1,8 +1,8 @@
 /**
  * `backlog.activity` の arguments(ADR 0022、cto 決裁 第 2〜4 報)。
  *
- * - `scope`: 必須。今回は `project` だけ(`space` は段 3b の別 PR。ここでは argument_error)
- * - `project_keys`: 必須、最大 5(重複を除く前の要素の数)。大文字にして重複を除く
+ * - `scope`: 必須。`project` か `space`
+ * - `project_keys`: `project` のとき必須で最大 5(重複を除く前の要素の数)。大文字にして重複を除く。`space` では指定しない
  * - `categories`: 9 種。`other` は payload のラベルだけで、選べない
  * - `activity_type_ids`: 公式の type(1〜26・34〜51)だけ。未知の type は Backlog 側で絞れないので選べない
  * - 絞り込みは AND。空の配列と、積が空になる指定は argument_error(全件の意味にしない)

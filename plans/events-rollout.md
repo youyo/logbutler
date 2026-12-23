@@ -67,7 +67,7 @@
   1. `skills=true`(`skills/list` が 4 本。Portal 経由なら `docs/manual-verification.md` の V33・V34 も)
   2. `events=true` で `backlog.activity` の `scope=project`(プロジェクト 1 つ)
   3. `backlog.notification`(V29 が合格のときだけ)
-  4. `backlog.activity` の `scope=space`(段 3b が入っているときだけ)
+  4. `backlog.activity` の `scope=space`(最後。参加していないプロジェクトの内容が届かないかは未検証。V28)
 - すぐ止める条件は、runbook の「Events とスキルの有効化: 順番とすぐ止める条件」。1 つでも当たったら先へ進まない
 - 試せなかった項目は「合格」ではなく「未検証」と記録する
 - 運用者が、`https://<domain>/mcp?events=true` などで接続する(運用者専用の Portal 登録か、直接接続)
