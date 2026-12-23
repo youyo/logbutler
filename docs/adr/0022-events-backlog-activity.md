@@ -371,3 +371,9 @@ Sol(`openai/gpt-6.1-sol`)と Carbon(agy の Carbon モデル)に、#14・#15 の
   - マージの前: Sol が読めなかった部分の裏付け(位置の不正なキー、解決のキーの不一致、`?constructor=1`、重複、Events とスキルの 4 通り)→ 対応する unit / E2E があることを確かめた。コードの変更は無い。
   - 有効化の前: 漏えいの封じ込めの手順、未検証の対象に広げないこと、配信中の権限の剥奪、最終の構成・15 分超の再接続・停止手順の実測 → **すべて採用**(runbook と `plans/events-rollout.md`)。
   - 既知の点: 切断のときに応答待ちだった最後の fetch の結果は処理されうる(`withStop` は次の呼び出しを始めないだけ)。
+
+### 段 3b の独立レビュー(2026-12-23、main を統合した 398ddaf。決裁とは別の意見)と採否
+- **verifier**: PASS。有効化の手順に space の確認が漏れていた点を採用した(`plans/events-rollout.md`・runbook・V28)。段 3a の追記にある「スキーマで弾く値(`scope=space` など)」の例は、段 3b で受け付けるようになったので今は当てはまらない。
+  - `project_keys` は公開の inputSchema では任意になった(`scope=project` で無い・空なら `argument_error`)。payload の `project_key` も任意(プロジェクトを持たない種類で省く)。段 3a は未リリースなので、互換の問題は無い。
+  - 残した点: space の順序違反・配信中の 401 / 403 と、stream の `call_budget` には専用の E2E が無い(共有のコードで、project 側の E2E と予算の式の unit がある)。
+- **Sol(`openai/gpt-6.1-sol`)**: 条件付き。マージを止める不具合・退行・漏えいは見つからない(受け入れ済みの危険を除く)。マージの前の条件(読んだコードが 398ddaf であること、CI と既存のテスト、README と description の注意書き)は確かめた。有効化の前は、既存のゲート(V29・P3・停止の準備・運用者だけ)を守る。

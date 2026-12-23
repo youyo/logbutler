@@ -185,7 +185,7 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 
 1. 戻し先を控える(上の「デプロイの前に」)
 2. デプロイの直後、opt-in なしで上の 1〜7 を確かめる。`events` と `skills` の capability が出ないことも見る
-3. opt-in なしのまま、既存のツールで測る: V29(`backlog.notification` を購読する前の必須の確認)、P3(Portal 経由で opt-in を付ける前の必須の確認)、V28 のうち手元のアカウントで測れるもの
+3. opt-in なしのまま、既存のツールで測る: V29(`backlog.notification` を購読する前の必須の確認)、P3(Portal 経由で opt-in を付ける前の必須の確認)、V28 のうち手元のアカウントで測れるもの(購読が要る部分は 4 で)
 4. 運用者だけで 1 つずつ: `skills=true` → `backlog.activity` の `scope=project` → `backlog.notification`(V29 が合格のときだけ)→ `backlog.activity` の `scope=space`(最後。参加していないプロジェクトの内容が届かないかは未検証。V28)
 5. 全員への有効化は、4 がすべて通ったあと、承認を別に取ってから
 
