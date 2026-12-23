@@ -86,6 +86,26 @@ MCP クライアント(Portal など)
 
 ツールの出力は、キーの形式が 2 通りある(logvalet と同じ混在。ADR 0004)。Backlog の生データ(`issue_get` や `issue_list` の `detail=full` など、Backlog の応答をそのまま返すもの)は **camelCase**(`issueKey`、`createdUser`)。Logbutler が加工した出力(分析系・`user_me`・`search`、`issue_get` / `issue_list` の `detail=summary`)は **snake_case**(`issue_key`、`project_key`)。形式を揃えたいときは、`detail=summary` を使う。
 
+### スキル(MCP の Skills extension。opt-in)
+
+Logbutler のツールを上手に使うための手順書(スキル。日本語)を、MCP の Skills extension(SEP-2640、`io.modelcontextprotocol/skills`)で配る。**既定は無効**で、接続 URL に `skills=true` を付けたときだけ配る(例 `/mcp?skills=true`、`/mcp?toolsets=issue,meta&skills=true`)。クエリが無ければ、capability も resources も広告しない。`skills` の値が `true` / `false` 以外・重複・綴りの表記ゆれ(`skill` `Skills` など)は 400 `invalid_query`。詳細は ADR 0023。
+
+綴り違いの 400 は意図した非互換: 正規化(小文字にして `_` `-` 空白を除く)すると `skill` か `skills` に一致するのに、正確に `skills` でないキー(`skill`・`SKILLS`・`skill_s` など)は、無視せず 400 にする。すでにこれらのキーを URL に付けている接続は、`skills` に直すまで 400 になる。`enable_skills` `skillset` `skills[]` などの無関係のキーは無視する(有効にもならない)。
+
+| スキル | 作業 | 配る条件(必須のツール) |
+|---|---|---|
+| guide | 入口。作業ごとのツールとスキル、一覧を小さく取る方法、日付、ID を決め打ちしない方法、エラーの読み方 | なし |
+| my-work | 自分の担当・期限・ウォッチ・通知を集め、やることを優先順に並べる | `my_tasks` |
+| issue-investigate | 1 つの課題の現状・経緯・関係者・論点を調べる | `issue_get` |
+| issue-create | 運用規約と重複を確かめてから課題を 1 件作る(書き込みあり。削除系のツールは使わない) | `issue_create`・`meta_issue_types` |
+
+- 配るスキルは、その接続で公開されるツール(`toolsets`・`read_only`・R2 の binding の有無)で決まる。必須のツールが欠けたスキルは配らない(`read_only=true` では issue-create が出ない)。任意のツールが欠けたら、本文の末尾にその接続で使えないツールを並べる
+- 書き込みの前の確認は、ツールの注釈(`readOnlyHint` など)とクライアントの確認の仕組みに任せる。スキルは別の承認を求めない。クライアントが自動承認の設定だと、issue-create の書き込みは確認なしに実行される(利用者の決定で受け入れた危険)
+- **Cloudflare の MCP Portal 経由の `skills=true` は未検証**(Portal が登録 URL のクエリを保つかを測っていない)。落ちる場合、Portal 経由ではスキルが配られず、直接の接続でだけ使える。Portal の登録に付ける前に [docs/manual-verification.md](docs/manual-verification.md) の P3 と V33 を確かめる
+- 受け取れるクライアント(公式ドキュメントの記述。実機では未確認): Claude Code v2.1.331 以降(claude.ai のコネクタ経由は v2.1.347 以降。`/mcp` の View skills や `/<サーバー名>:<スキル名>` で使う)と、claude.ai・デスクトップ・モバイルのチャット(コネクタ経由)。**`claude -p`・Agent SDK・GitHub Actions では使えない**
+- (公式ドキュメントの記述。実機では未確認)Team / Enterprise のプランでは、組織の管理者が「Skills over MCP」を有効にするまで使えない(2027-01-21 から既定で有効)
+- Portal 経由では URI にサーバー ID が前置きされる(公式ドキュメントの記述。`skill://<サーバー ID>/guide/SKILL.md`)。見え方(V33・V34)は未検証([実機確認リスト](docs/manual-verification.md))
+
 ## Events(beta。`events=true` で opt-in)
 
 接続 URL に `events=true` を付けると(`/mcp?events=true`)、MCP Events(SEP-3415)で Backlog の更新を **push** で受け取れる(ADR 0022)。付けなければ Events は宣言されず、`events/*` は未対応のまま。不正な値(`events=yes`)・綴り違い(`event=true`)・重複は 400。

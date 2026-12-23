@@ -80,8 +80,8 @@ export function createMcpApiHandler(
         ? ALL_TOOLS
         : ALL_TOOLS.filter((t) => !REQUIRES_UPLOAD_BUCKET.has(t.name));
 
-      // toolsets / read_only は接続 URL のクエリで決まる(ADR 0008)。不正な値は 400 で理由を返す。
-      // opt-in の機能(events=true)も同じく接続 URL のクエリで決まる(解釈は opt-in.ts の 1 か所。ADR 0022)。
+      // toolsets / read_only と opt-in の機能(events。ADR 0022 / skills。ADR 0023)は接続 URL のクエリで決まる(ADR 0008)。
+      // opt-in の解釈は opt-in.ts の 1 か所。不正な値は 400 で理由を返す。
       let toolConfig: ReturnType<typeof parseToolConfig>;
       let optIn: OptIn;
       try {
@@ -110,6 +110,7 @@ export function createMcpApiHandler(
             spaceHost: env.BACKLOG_SPACE_HOST,
             tools,
             toolConfig,
+            skills: optIn.skills,
             // 冪等キャッシュは OAUTH_KV の `idem:` 接頭辞のキーに置く（ADR 0005）。
             idempotency: { kv: env.OAUTH_KV, userId: props.backlogUserId },
             // 状態一覧のキャッシュは OAUTH_KV の `statuses:` 接頭辞のキーに置く（ADR 0016）。

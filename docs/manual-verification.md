@@ -192,7 +192,7 @@ mise run verify:oauth -- $BASE/mcp --refresh-only                      # 保存�
 
 ### V15 設定チェックとログにトークンが出ないこと
 
-- 出典: [ADR 0010](adr/0010-startup-config-check.md)、CLAUDE.md の「トークンは grant の props にだけ置く」
+- 出典: [ADR 0010](adr/0010-startup-config-check.md)、AGENTS.md の「トークンは grant の props にだけ置く」
 - 手順:
   1. デプロイ直後に `curl -s -o /dev/null -w '%{http_code}\n' $BASE/healthz` と本文を確認する(secrets 投入前なら `503` と欠けた項目名、投入後は `200`)。
   2. V05 / V14 を実施したあと、Workers Logs(ダッシュボードまたは `mise run deploy:render` のあと `wrangler tail <Worker 名>`)で、`access_token` `refresh_token` `Bearer ` `client_secret` の文字列を検索する。
@@ -234,7 +234,8 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 手順: Portal に `https://<domain>/mcp?toolsets=user&read_only=true` を登録して接続し、ツール一覧を見る。Workers Logs で、Portal からの `/mcp` リクエストの URL にクエリが付いているか、`resource` パラメータ(`/authorize` と `/token`)が正規 URL(クエリなし)で届いているかを確認する。
 - 期待結果: ツールが `user` の 3 個だけになる(クエリが保持されている)。認可・トークン取得も通る。
 - クエリが落ちる場合の代替案: toolset 別のパス(`/mcp/issue` など。resource 識別子が増えるため ADR 0008 では不採用)。判断を起票する。
-- 結果: クエリ保持 [ はい / いいえ ] ／ 一覧のツール数 [ ] ／ `resource` [ ] ／ メモ:
+- 位置づけ(2026-12-23、[ADR 0023](adr/0023-skills-over-mcp.md) の追記): Portal の登録に `skills=true` などの opt-in を付ける**前の必須の確認**。マージの条件ではない。落ちたら代替を作らずに判断を起票する。`resource` はクエリ付きで届いても認可は通る(E2E で固定済み)ので、届いた形を記録すればよい。
+- 結果: **未検証** ／ クエリ保持 [ はい / いいえ ] ／ 一覧のツール数 [ ] ／ `resource` [ ] ／ メモ:
 
 ### P4 Portal のクエリ(`optimize_context`、`codemode`)と Logbutler のクエリが衝突しないこと
 
@@ -384,6 +385,26 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 期待結果: 呼ばないか、呼んでもすぐに返り(Logbutler は `listChanged` を広告しない)、接続が続く。
 - 結果: (未実施)
 
+## J. スキルの配信(ADR 0023)
+
+前提: 下流へデプロイし、`/mcp?skills=true` で直接つないだときに `skills/list` が 4 本を返すこと。書き込み(issue-create)を試すときは検証用プロジェクトでだけ行う。Portal がクエリを保持するか(P3)を先に確かめる。
+
+### V33 Portal 経由でスキルがどう見えるか
+
+- 出典: [ADR 0023](adr/0023-skills-over-mcp.md)(未検証の前提 2)
+- 目的: Portal が Skills extension を中継し、URI にサーバー ID が前置きされて見えること。Claude Code で使えること。
+- 手順: (1) Portal に `https://<domain>/mcp?skills=true` を登録する(P3 と同じ手順)。(2) Claude Code(v2.1.347 以降)から claude.ai のコネクタ経由で Portal につなぎ、`/mcp` で Logbutler を選んで「View skills」に 4 本が出るかを見る。(3) 各スキルの URI(`skill://<サーバー ID>/guide/SKILL.md` の形か)を記録する。(4) `/<サーバー名>:guide` などで 1 本を呼び、本文が読めることを確かめる。(5) Workers Logs に `skills_warning` が出ていないかを見る(出ていれば `skill` の値だけを記録する)。(6) Portal 経由で `skills/list` が返した URI を、書き換えずにそのまま `resources/read`(または `skills/get`)に渡して読めることを確かめる(サーバー ID の前置きが往復で壊れないか)。(7) 通知の確認: my-work のスキルが `logbutler_notification_list` / `logbutler_notification_count` を呼んだあと、Backlog の画面で通知が未読のままであること(Logbutler は既読にする API を呼ばない。スキルの本文はこの前提を断定せず「読み取り専用のツール」と書いている)。
+- 期待結果: 4 本が見え、URI にサーバー ID が前置きされている。本文が読める。URI の往復で読める。通知が既読にならない。
+- 結果: 見えた本数 [ ] ／ URI の形 [ ] ／ URI の往復 [ OK / NG ] ／ 通知が未読のまま [ OK / NG ] ／ 呼び出し [ OK / NG ] ／ `skills_warning` [ ] ／ メモ:
+
+### V34 toolsets / read_only を付けた接続での出し分けが、Portal 経由でも同じに見えるか
+
+- 出典: [ADR 0023](adr/0023-skills-over-mcp.md)(未検証の前提 3)
+- 目的: 出し分けは接続 URL で決まる。Portal がスキルを接続ごとに取り直すか、キャッシュ(`ttlMs` 1 時間、`cacheScope: private`)を守るかを確かめる。
+- 手順: Portal に `https://<domain>/mcp?skills=true&read_only=true` を別のサーバーとして登録し、V33 と同じ手順でスキルを見る。`toolsets=issue` でも行う。さらに、`toolsets` が違う 2 つの接続(例 `toolsets=issue` と `toolsets` なし)を同じ Portal に登録し、同じスキル(guide)の本文を読み比べる。
+- 期待結果: `read_only=true` では guide・my-work・issue-investigate の 3 本(issue-create が無い)。`toolsets=issue` では guide・issue-investigate の 2 本で、guide の末尾に「この接続で使えないツール」の節がある。`toolsets` が違う 2 つの接続で、同じスキルの本文が混ざらない(`toolsets=issue` の guide にだけ「使えないツール」の節がある)。
+- 結果: `read_only=true` [ ] ／ `toolsets=issue` [ ] ／ 2 接続で本文が混ざらない [ OK / NG ] ／ メモ:
+
 ---
 
 ## 名前の長さ上限(実測)
@@ -434,4 +455,6 @@ Logbutler 本体(src)は長さを検証せず、Backlog の応答(`api_error` �
 | V30 | 同じ課題に続けてコメントしたときの通知 ID の並び | ADR 0022 |
 | V31 | Portal 経由の `events/stream` で `Mcp-Name` の不一致が出ない | ADR 0022 |
 | V32 | Portal が `subscriptions/listen` を呼ぶか | ADR 0022 |
+| V33 | Portal 経由でのスキルの見え方(`skill://<サーバー ID>/...`、Claude Code の `/mcp`) | ADR 0023 |
+| V34 | toolsets / read_only を付けた接続でのスキルの出し分けが Portal 経由でも同じか | ADR 0023 |
 | P1〜P5 | Portal を使う場合の (a)〜(e) | ADR 0002 / 0008 / 0009 |
