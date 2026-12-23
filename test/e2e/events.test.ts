@@ -1504,6 +1504,27 @@ describe("E2E: check の途中の切断と、プロジェクトの解決の照�
     await cancelWhileHeld(sub, held.gate, calls, logged);
   });
 
+  it("scope=space: 1 ページ目の応答待ちで cancel したら、次のページを呼ばない", async () => {
+    const token = await login();
+    const { s, handlers } = fakeBacklog();
+    const held = holdable(handlers[`GET ${API}/space/activities`]);
+    const { calls } = mockOutboundFetch({
+      ...handlers,
+      [`GET ${API}/space/activities`]: held.handler,
+    });
+    const logged = captureLogs();
+    const sub = sse(await stream(token, "backlog.activity", { scope: "space" }));
+    await sub.until(isActive);
+    s.spaceActivities.push(
+      ...Array.from({ length: 150 }, (_, i) => ({
+        ...issueUpdated(101 + i),
+        project: { id: 10, projectKey: "PROJ" },
+      })),
+    );
+    held.gate.armed = true;
+    await cancelWhileHeld(sub, held.gate, calls, logged);
+  });
+
   it("応答の projectKey が要求したキーと違えば argument_error(数字だけのキーが ID と解釈される場合など)。そのあと呼ばない", async () => {
     const token = await login();
     const { handlers } = fakeBacklog();
