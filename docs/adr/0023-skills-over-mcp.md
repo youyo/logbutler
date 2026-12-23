@@ -1,6 +1,6 @@
 # ADR 0023: Logbutler の MCP ツールを使うためのスキルを、MCP の Skills extension で配る(opt-in)
 
-- 状態: 採用(2026-12-21。利用者の決定と、cto の決裁 第 4 報(迷っている点 4)と第 4 報の追補 2(1)が済んでいる。マージ前の独立レビュー(verifier・Sol・Carbon)の採否は下の欄に lead が記入する)
+- 状態: 採用(2026-12-21。利用者の決定と、cto の決裁 第 4 報(迷っている点 4)と第 4 報の追補 2(1)が済んでいる。マージ前の独立レビュー(verifier・Sol・Carbon)の採否は下の表のとおり)
 - 関連: ADR 0002(ステートレス。capabilities の見張り)、ADR 0007(応答サイズの上限。スキルは対象外)、ADR 0008(フラグを環境変数にしない・URL クエリ)、ADR 0018(R2 の binding で prepare の有無が変わる)、ADR 0019(固定の文書の型)、ADR 0021(SDK の createMcpHandler)、ADR 0022(Events。opt-in の判定を同じ 1 か所に置く)
 
 ## 背景
@@ -110,6 +110,7 @@
 | 3 | Sol | (b) 綴り違いの 400 は既存 URL への非互換なので明記する | 採る | README のスキルの節と本 ADR に書き、`SKILLS` が有効化しない(400)ことと、無関係のキーが無視されることを unit で固定した(第 5 報で判定を狭めた) |
 | 4 | Sol | (c) Portal での URI の往復と、接続間で本文が混ざらないことを実機で確かめる | 採る | docs/manual-verification.md の V33 に「skills/list の URI をそのまま resources/read(skills/get)に渡して読める」、V34 に「toolsets が違う 2 接続で同じスキルの本文が混ざらない」を足した |
 | 5 | Sol | 採らなかった指摘 | なし | SSE の終了は既存の E2E(`skills=true` の `subscriptions/listen`)で固定済み |
-| 6 | Carbon(agy の gemini-4-carbon-high) | 条件付き。(a) 指摘 4: PR #17 と実機確認の番号(`## I.`・V28・V29)がぶつかる | 採る | #16 の側を `## J.` と V33・V34 に改番し、ADR・README・CLAUDE.md の参照も直した |
+| 6 | Carbon(agy の gemini-4-carbon-high) | 条件付き。(a) 指摘 4: PR #17 と実機確認の番号(`## I.`・V28・V29)がぶつかる | 採る | #16 の側を `## J.` と V33・V34 に改番し、ADR と README の参照も直した |
 | 7 | Carbon | (b) 指摘 6: `skills/get` が生の URI で引き、`resources/read` と URI の扱いが違う。本文に絶対の `skill://` リンクがあると Portal の前置きで壊れる | 採る | source の `get` と `read` は `new URL(uri).href` で正規化してから引く。`skill://GUIDE/SKILL.md` で get と read が同じ結果になることと、本文に絶対の `skill://` が無いことを unit で固定した |
 | 8 | Carbon | opt-in のテストファイルの統合 | #17 の rebase で行う | #16 では行わない |
+| 9 | verifier(2026-12-23、e24ff3f) | PASS。軽微 2 件: `toolsets=analysis` では issue-investigate が配られないのに、my-work が無条件にそこへ移ると案内する。本 ADR の古い記述 | 採る | my-work の案内を「配られていれば」に直し、本 ADR の状態の行と 6 の記述を直した |

@@ -30,7 +30,7 @@ export const myWork: SkillDoc = {
    - プロジェクトを絞るなら \`project_keys\`(カンマ区切り)。
 3. ウォッチの一覧そのものが要るときは \`logbutler_watching_list\`(\`user_id=me\`)。\`logbutler_my_tasks\` の \`watching\` は、自分の担当と重なる課題と完了した課題を除いている。
 4. 通知は \`logbutler_notification_count\`(\`already_read=false\` で未読の数)で数を見て、中身が要るときだけ \`logbutler_notification_list\`(新しい順。\`count\` で件数)を呼ぶ。どちらも読み取り専用のツール(Logbutler は既読にする API を呼ばない)。既読にするのは Backlog の画面。
-5. 気になる課題の詳細は \`logbutler_issue_get\`(\`detail=summary\`)で開く。経緯まで追うなら issue-investigate スキルに移る。
+5. 気になる課題の詳細は \`logbutler_issue_get\`(\`detail=summary\`)で開く。経緯まで追うときは、issue-investigate スキルが配られていればそれに移る(toolsets の絞り込みによっては配られない)。
 
 ## まとめ方
 
