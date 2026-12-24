@@ -181,34 +181,52 @@ mise run verify:oauth -- https://<domain>/mcp           # OAuth の通し確認(
 
 ### Events とスキルの有効化: 順番とすぐ止める条件
 
-`events=true`(ADR 0022)と `skills=true`(ADR 0023)は、既定では無効。デプロイしただけでは何も変わらない。有効化は次の順に行い、前の段が通るまで次へ進まない。各段の手順と確認リストは `plans/events-rollout.md`。
+> **デプロイ = 全員への有効化**。Events(ADR 0022)とスキル(ADR 0023)は既定で有効なので、この版をデプロイした時点で、URL に何も付けていない接続のすべてで使えるようになる。運用者だけで試す期間は無い。だから、確認はデプロイの**前**に行う。
 
-1. 戻し先を控える(上の「デプロイの前に」)
-2. デプロイの直後、opt-in なしで上の 1〜7 を確かめる。`events` と `skills` の capability が出ないことも見る
-3. opt-in なしのまま、既存のツールで測る: V29(`backlog.notification` を購読する前の必須の確認)、P3(Portal 経由で opt-in を付ける前の必須の確認)、V28 のうち手元のアカウントで測れるもの(購読が要る部分は 4 で)
-4. 運用者だけで 1 つずつ: `skills=true` → `backlog.activity` の `scope=project` → `backlog.notification`(V29 が合格のときだけ)→ `backlog.activity` の `scope=space`(最後。参加していないプロジェクトの内容が届かないかは未検証。V28)
-5. 全員への有効化は、4 がすべて通ったあと、承認を別に取ってから
+**デプロイの前に**(今動いている版で行う。飛ばすなら、運用者がその危険を受け入れる)。詳しい手順は `plans/events-rollout.md`。
 
-**すぐ止める条件**(1 つでも当たったら、先へ進まずに止める):
+1. **Portal の「Require user auth」が、Logbutler の登録で有効なこと**。無効だと、管理者の資格で取ったイベントが Portal の利用者全員に届く
+2. 運用者が `?skills=true&events=true` を付けた登録で、Portal 経由で 1 回つなぐ(この機能を含み、既定が無効の版が動いているとき)。ふだんのツールが動き、スキルが見え、購読できること(V31〜V33 の要点。P3 の測定にもなる)
+3. V29 と、V28 のうち手元のアカウントで測れるもの。V29 で未読の件数が減ったら、デプロイせずに upstream に知らせる
+4. 戻し先の version ID と、Deploy を止める手順を控える(上の「デプロイの前に」)
+
+ほかの変更と混ぜずにデプロイすると、ロールバックがそのまま「無効に戻す」になる。
+
+**デプロイの直後**: 上の 1〜7 を、URL に何も付けない接続で確かめる。`events=false&skills=false` を付けた運用者専用の登録で、スキルもイベントも出ないことも見る(登録ごとに止められることの確認)。
+
+**最初の 1 日に見るもの**(Workers Logs と、ダッシュボードの Worker の Metrics):
+
+- `events_stream_start` の本数と、`events_stream_end` の終了理由(`order_violation` や `call_budget` が続かないか)、`events_stream_rejected` の数
+- Backlog の 429(購読が多い利用者のふだんのツールが止まっていないか)
+- Worker の要求数と CPU 時間(購読が増えると費用も増える)
+
+**止める手段は 2 つ**:
+
+| 手段 | 効く範囲 | 注意 |
+|---|---|---|
+| 主: ロールバック(上の手順) | 全員 | 最悪の停止時間は、ロールバックの反映 + 15 分 |
+| 補助: 接続 URL(Portal ならその登録の URL)に `events=false` / `skills=false` を付ける | その登録・その接続だけ | Portal がクエリを保つこと(P3)と、登録の URL をすぐ変えられることが前提(置き換えや再認証が要るかは未確認。Terraform なら先に plan で確かめる)。開いている stream には効かない(最大 15 分続く)。URL から `events=true` を外しても止まらない |
+
+**すぐ止める条件**(1 つでも当たったら止める):
 
 | 起きたこと | 止め方 |
 |---|---|
-| opt-in なしの接続で、再認可を求められる・401 が増える・ツールの数が変わる・エラー率が上がる | リリース全体を戻す(上のロールバック) |
+| 再認可を求められる・401 が増える・ツールの数が変わる・エラー率が上がる・Portal の同期が失敗する | リリース全体を戻す(上のロールバック) |
 | ログやイベントに、トークン・件名・コメント・名前が出た | Events を止めて、ロールバックする。セキュリティの問題として upstream に報告する(公開の issue に値を書かない) |
 | 見えないはずのプロジェクトや、他人宛ての内容が届いた | Events を止めて、upstream に報告する。`scope=space` で起きたなら、段 3b の変更を revert する |
-| 取得や購読で、通知の未読の件数が減った | notification を購読しない。有効化を広げない |
-| Backlog の 429 でふだんのツールが止まった、数秒おきの再接続や 401 を繰り返す | URL から `events=true` を外す。15 分で止まらなければロールバックする |
-| Portal 経由で 400 / -32020 が出た、または再認可・再接続・設定の更新のあとにクエリが落ちた | Portal 経由では有効にしない。upstream に報告する |
-| 診断ログに、`events_check` の `truncated`・`out_of_order`・`invalid_project` や、`events_stream_end` の理由 `order_violation` が毎回出る | 有効化を広げずに、upstream に報告する |
+| 取得や購読で、通知の未読の件数が減った | Events を止めて、upstream に報告する(既読は元に戻せない) |
+| Backlog の 429 でふだんのツールが止まった、数秒おきの再接続や 401 を繰り返す | URL に `events=false` を付ける。15 分で止まらなければロールバックする |
+| Portal 経由で 400 / -32020 が出た、または再認可・再接続・設定の更新のあとにクエリが落ちた | 400 / -32020 なら Events を止める。クエリが落ちるなら、登録ごとの `=false` は効かないので、止めるときはロールバックする。upstream に報告する |
+| 診断ログに、`events_check` の `truncated`・`out_of_order`・`invalid_project` や、`events_stream_end` の理由 `order_violation` が毎回出る | upstream に報告する。ふだんのツールに影響があれば Events を止める |
 
-**情報が漏れたとき**(トークン・本文・見えないはずの内容・他人宛ての内容)は、URL から外すだけでは足りない(直接の接続と、開いている stream には効かない)。続けて次を行う。担当者は、有効化の前に決めておく。
+**情報が漏れたとき**(トークン・本文・見えないはずの内容・他人宛ての内容)は、URL に `events=false` を付けるだけでは足りない(ほかの登録・直接の接続と、開いている stream には効かない)。続けて次を行う。担当者は、デプロイの前に決めておく。
 
 1. リリース全体を戻す(上のロールバック)
 2. 影響した利用者の grant を消し、Backlog 側の連携も解除する(5-4)。トークンが出たなら、Backlog 側の連携解除で失効させる
 3. 出てしまったログの閲覧を絞り、消せるものは消す
 4. 即時の停止は保証できない(最悪の停止時間は下)。配ったデータは取り消せない
 
-「Events を止める」は、URL から `events=true` を外すこと。既に開いている stream は最大 15 分続く(最悪の停止時間は、ロールバックの反映 + 15 分)。特定の利用者の stream をすぐに止める方法は 5-4。
+「Events を止める」は、上の「止める手段は 2 つ」のどちらかを行うこと。既に開いている stream は最大 15 分続く(最悪の停止時間は、ロールバックの反映 + 15 分)。特定の利用者の stream をすぐに止める方法は 5-4。
 
 ### デプロイ後の実 Backlog 確認(`mise run test:live`、任意)
 
@@ -257,7 +275,7 @@ Portal に登録するときの注意:
 
 - 認証方式は **OAuth(DCR による自動登録)+ Require user auth** にする。各ユーザーが Portal の Connect から自分の Backlog アカウントで認可する(Portal のコールバック `https://<portal-host>/servers-callback` が DCR の `redirect_uri` として登録される)。
 - **Access の Managed OAuth は有効にしない**。公式ドキュメントが「自前の OAuth を持つサーバーには使わない」と明記しており、Logbutler は自前の OAuth 認可サーバーである。
-- サーバー URL は `https://<domain>/mcp`。ツールを絞るなら `?toolsets=...&read_only=true`、Events やスキルを使うなら `events=true` / `skills=true`(Portal がクエリを保持するかは未検証。opt-in を付ける前に manual-verification の P3 を確かめる)。
+- サーバー URL は `https://<domain>/mcp`。ツールを絞るなら `?toolsets=...&read_only=true`。Events とスキルは既定で有効で、使わない登録では `events=false` / `skills=false` を付ける(Portal がクエリを保持するかは未検証。manual-verification の P3)。**Portal の「Require user auth」を有効にする**(無効だと、管理者の資格で取ったイベントが全員に届く)。
 
 確認項目は manual-verification の「Portal を使う場合」(P1〜P5)。
 

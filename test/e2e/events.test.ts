@@ -165,13 +165,14 @@ const issueUpdated = (id: number): FakeActivity => ({
   },
 });
 
-describe("E2E: Events の opt-in(events=true のときだけ)", () => {
-  it("クエリが無ければ capability を宣言せず、events/list は未対応(404 / -32601)", async () => {
+describe("E2E: Events の URL クエリ(既定は有効。events=false で無効)", () => {
+  it("events=false なら capability を宣言せず、events/list は未対応(404 / -32601)", async () => {
     const token = await login();
     mockOutboundFetch(fakeBacklog().handlers);
-    const discover = await modernRequest(token, "server/discover", {}, { fetch: FAST.fetch });
+    const off = { url: `${MCP_URL}?events=false`, fetch: FAST.fetch };
+    const discover = await modernRequest(token, "server/discover", {}, off);
     expect(JSON.stringify(await readRpc(discover))).not.toContain("io.modelcontextprotocol/events");
-    const list = await eventsRequest(token, "events/list", {}, { fetch: FAST.fetch });
+    const list = await eventsRequest(token, "events/list", {}, off);
     expect(list.status).toBe(404);
     expect((await readRpc(list)).error?.code).toBe(-32601);
   });

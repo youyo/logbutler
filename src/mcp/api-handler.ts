@@ -81,7 +81,7 @@ export function createMcpApiHandler(
         : ALL_TOOLS.filter((t) => !REQUIRES_UPLOAD_BUCKET.has(t.name));
 
       // toolsets / read_only と opt-in の機能(events。ADR 0022 / skills。ADR 0023)は接続 URL のクエリで決まる(ADR 0008)。
-      // opt-in の解釈は opt-in.ts の 1 か所。不正な値は 400 で理由を返す。
+      // events と skills は既定で有効(`=false` で無効)。解釈は opt-in.ts の 1 か所。不正な値は 400 で理由を返す。
       let toolConfig: ReturnType<typeof parseToolConfig>;
       let optIn: OptIn;
       try {
@@ -124,7 +124,7 @@ export function createMcpApiHandler(
             onBacklogUnauthorized: () => {
               backlogUnauthorized = true;
             },
-            // MCP Events は opt-in のときだけ、要求ごとに作る。本人のトークンだけを使う。
+            // MCP Events は有効なときだけ、要求ごとに作る。本人のトークンだけを使う。
             ...(optIn.events
               ? {
                   events: createEventsExtension({

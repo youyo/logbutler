@@ -16,9 +16,12 @@ export interface McpServerDeps extends RegisterDeps {
   toolConfig?: ToolConfig;
   /** テスト用。省略時は ALL_TOOLS。 */
   tools?: readonly ToolDefinition[];
-  /** スキルの配信(`/mcp?skills=true`。ADR 0023)。省略時は無効で、resources も extensions も広告しない。 */
+  /**
+   * スキルの配信(ADR 0023)。この引数の省略時は無効で、resources も extensions も広告しない。
+   * `/mcp` の既定は有効で、api-handler が URL クエリの解釈(opt-in.ts)の結果を渡す。
+   */
   skills?: boolean;
-  /** MCP Events(ADR 0022 段 3a・3b)。`/mcp?events=true` のときだけ api-handler が要求ごとに作って渡す。 */
+  /** MCP Events(ADR 0022 段 3a・3b)。`/mcp` で有効(既定。`events=false` で無効)なら、api-handler が要求ごとに作って渡す。 */
   events?: EventsExtension;
 }
 
@@ -45,7 +48,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     {
       // スキルが resources のテンプレートを登録すると、McpServer は resources.listChanged: true を既定で広告する。
       // tools と同じ理由(subscriptions/listen の SSE を閉じさせる)で false を先に入れる。subscribe は広告しない。
-      // skills が無効なら resources のキーそのものを出さない(既存の E2E と広告を変えない)。
+      // skills が無効なら resources のキーそのものを出さない(スキルの無いサーバーと同じ広告にする)。
       capabilities: deps.skills
         ? { tools: { listChanged: false }, resources: { listChanged: false } }
         : { tools: { listChanged: false } },
