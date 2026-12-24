@@ -1,6 +1,6 @@
 /**
  * スキルの配信(MCP の Skills extension。ADR 0023)を Worker 全体への HTTP で確かめる。
- * - opt-in: `/mcp?skills=true` のときだけ。クエリが無ければ capability も resources も出さない
+ * - 既定は有効。`/mcp?skills=false` なら capability も resources も出さない
  * - 不正値・綴り違い・重複は 400(toolsets / read_only と同じ invalid_query)
  * - skills=true でも subscriptions/listen が待ち続けない(resources の listChanged / subscribe を広告しない)
  * - 出し分けは、その要求で公開されるツール(toolsets・read_only・UPLOAD_BUCKET)で決まる
@@ -167,26 +167,33 @@ const withinFiveSeconds = async <T>(p: Promise<T>): Promise<T> => {
   }
 };
 
-describe("E2E: スキルは opt-in(既定は無効)", () => {
-  it("クエリが無ければ server/discover と initialize に resources も extensions も出ず、skills/list は -32601", async () => {
+describe("E2E: スキルの URL クエリ(既定は有効。skills=false で無効)", () => {
+  it("skills=false なら server/discover と initialize に resources も skills の拡張も出ず、skills/list は -32601", async () => {
     const token = await login();
-    const discover = await rpcOf(await modern(token, "server/discover"));
+    // Events も既定で有効なので、extensions が 1 つも無いことを見るために両方を外す。
+    const query = "?skills=false&events=false";
+    const discover = await rpcOf(await modern(token, "server/discover", {}, { query }));
     const caps = (discover.result as { capabilities: Record<string, unknown> }).capabilities;
     expect(caps.resources).toBeUndefined();
     expect(caps.extensions).toBeUndefined();
 
     const init = await rpcOf(
-      await mcpRequest(token, "initialize", {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "legacy-e2e", version: "0.0.0" },
-      }),
+      await mcpRequest(
+        token,
+        "initialize",
+        {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "legacy-e2e", version: "0.0.0" },
+        },
+        `${MCP_URL}${query}`,
+      ),
     );
     const legacyCaps = (init.result as { capabilities: Record<string, unknown> }).capabilities;
     expect(legacyCaps.resources).toBeUndefined();
     expect(legacyCaps.extensions).toBeUndefined();
 
-    const list = await rpcOf(await modern(token, "skills/list"));
+    const list = await rpcOf(await modern(token, "skills/list", {}, { query }));
     expect(list.error?.code).toBe(-32601);
   });
 
@@ -214,9 +221,9 @@ describe("E2E: スキルは opt-in(既定は無効)", () => {
 describe("E2E: skills=true", () => {
   it("server/discover と initialize で skills の拡張を広告し、resources は listChanged: false だけ。tools/list は変わらない", async () => {
     const token = await login();
-    const discover = await rpcOf(
-      await modern(token, "server/discover", {}, { query: "?skills=true" }),
-    );
+    // extensions を丸ごと比べるため、既定で有効な Events は外す。
+    const query = "?skills=true&events=false";
+    const discover = await rpcOf(await modern(token, "server/discover", {}, { query }));
     const caps = (discover.result as { capabilities: Record<string, unknown> }).capabilities;
     expect(caps.extensions).toEqual({ [SKILLS_ID]: {} });
     expect(caps.resources).toEqual({ listChanged: false });
@@ -231,14 +238,14 @@ describe("E2E: skills=true", () => {
           capabilities: {},
           clientInfo: { name: "legacy-e2e", version: "0.0.0" },
         },
-        `${MCP_URL}?skills=true`,
+        `${MCP_URL}${query}`,
       ),
     );
     const legacyCaps = (init.result as { capabilities: Record<string, unknown> }).capabilities;
     expect((legacyCaps.resources as { listChanged?: boolean }).listChanged).toBe(false);
     expect((legacyCaps.resources as { subscribe?: boolean }).subscribe).not.toBe(true);
 
-    const tools = await rpcOf(await modern(token, "tools/list", {}, { query: "?skills=true" }));
+    const tools = await rpcOf(await modern(token, "tools/list", {}, { query }));
     expect((tools.result as { tools: unknown[] }).tools).toHaveLength(89);
   });
 

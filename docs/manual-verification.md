@@ -234,7 +234,7 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 - 手順: Portal に `https://<domain>/mcp?toolsets=user&read_only=true` を登録して接続し、ツール一覧を見る。Workers Logs で、Portal からの `/mcp` リクエストの URL にクエリが付いているか、`resource` パラメータ(`/authorize` と `/token`)が正規 URL(クエリなし)で届いているかを確認する。
 - 期待結果: ツールが `user` の 3 個だけになる(クエリが保持されている)。認可・トークン取得も通る。
 - クエリが落ちる場合の代替案: toolset 別のパス(`/mcp/issue` など。resource 識別子が増えるため ADR 0008 では不採用)。判断を起票する。
-- 位置づけ(2026-12-23、[ADR 0022](adr/0022-events-backlog-activity.md) と [ADR 0023](adr/0023-skills-over-mcp.md) の追記): Portal の登録に `events=true` / `skills=true` の opt-in を付ける**前の必須の確認**。マージの条件ではない。落ちたら代替を作らずに判断を起票する。`resource` はクエリ付きで届いても認可は通る(E2E で固定済み)ので、届いた形を記録すればよい。
+- 位置づけ(2026-12-24、[ADR 0022](adr/0022-events-backlog-activity.md) と [ADR 0023](adr/0023-skills-over-mcp.md) の追記): Events とスキルは既定で有効なので、有効化の条件ではない。**Portal の登録ごとに `events=false` / `skills=false` で止められるかの条件**(落ちたら、Portal 経由で止める手段はロールバックだけになる)。落ちたら判断を起票する。`resource` はクエリ付きで届いても認可は通る(E2E で固定済み)ので、届いた形を記録すればよい。
 - 結果: **未検証** ／ クエリ保持 [ はい / いいえ ] ／ 一覧のツール数 [ ] ／ `resource` [ ] ／ メモ:
 
 ### P4 Portal のクエリ(`optimize_context`、`codemode`)と Logbutler のクエリが衝突しないこと
@@ -347,23 +347,23 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 
 ## I. MCP Events(ADR 0022 段 3a)
 
-`https://<domain>/mcp?events=true` で使う。手順の全体は [plans/events-rollout.md](../plans/events-rollout.md)。
+既定で有効(`https://<domain>/mcp` のまま使える。`events=false` で無効)。既定が無効の版(2026-12-24 の変更より前)で測るときは `?events=true` を付ける。手順の全体は [plans/events-rollout.md](../plans/events-rollout.md)。
 
 ### V28 認可マトリクス(プロジェクトから外れたあとの `/notifications` を含む)
 
 - 出典: [ADR 0022](adr/0022-events-backlog-activity.md)(未検証の前提 2 と、2026-12-21 の追記)
 - 目的: Events が使う取得(project のアクティビティ・通知)が、見えないはずのものを返さないこと。
-- 手順: まず既存ツールで確かめる(ここまでは `events=true` は要らない)。(3)(4) のうち購読する部分だけは、運用者だけで `events=true` を付ける段で行う。(1) `logbutler_activity_list` の project で、参加していないプロジェクト・閲覧制限のある課題を含むプロジェクト・ゲストの利用者に何が返るかを見る。(2) 利用者をプロジェクトから外し、そのあとの `logbutler_notification_list` に、そのプロジェクトの過去の通知(`issue_key` など)が残るかを見る。(3) **Events の `scope=space`(段 3b)**: `logbutler_activity_list` の space(`GET /space/activities`)で、(1) と同じ利用者・対象について、参加していないプロジェクト・閲覧制限のある課題・ゲストに見えないもののアクティビティが返らないかを見る。`events=true` で `backlog.activity` を `scope: "space"` で購読し、同じ操作のイベントが届かないことも確かめる。 (4) **`scope=space` の project の有無**: 実際の `GET /space/activities` で、type 25・26(プロジェクトグループの追加・削除)に `project` が付くかと、それ以外の種類に必ず `project` が付くかを見る。`scope: "space"` の購読中の診断ログ `events_check` に `invalid_project` が出ないことも確かめる(出るなら表 `PROJECTLESS_ACTIVITY_TYPES` が実データと合っていない。項目が配られずに毎回 truncated になる)。
+- 手順: まず既存ツールで確かめる(ここまでは Events は要らない)。(1) `logbutler_activity_list` の project で、参加していないプロジェクト・閲覧制限のある課題を含むプロジェクト・ゲストの利用者に何が返るかを見る。(2) 利用者をプロジェクトから外し、そのあとの `logbutler_notification_list` に、そのプロジェクトの過去の通知(`issue_key` など)が残るかを見る。(3) **Events の `scope=space`(段 3b)**: `logbutler_activity_list` の space(`GET /space/activities`)で、(1) と同じ利用者・対象について、参加していないプロジェクト・閲覧制限のある課題・ゲストに見えないもののアクティビティが返らないかを見る。`events=true` で `backlog.activity` を `scope: "space"` で購読し、同じ操作のイベントが届かないことも確かめる。 (4) **`scope=space` の project の有無**: 実際の `GET /space/activities` で、type 25・26(プロジェクトグループの追加・削除)に `project` が付くかと、それ以外の種類に必ず `project` が付くかを見る。`scope: "space"` の購読中の診断ログ `events_check` に `invalid_project` が出ないことも確かめる(出るなら表 `PROJECTLESS_ACTIVITY_TYPES` が実データと合っていない。項目が配られずに毎回 truncated になる)。
 - 期待結果: (1)・(3) は見えないものを返さない。(3) で漏れが見つかったら、段 3b の PR を revert し、既存ツールの問題としても上申する(ADR 0022 の 2026-12-21 の追記「段 3b」)。(4) は結果を ADR 0022 に記録し、表と合わなければ表を直す。(2) は記録する(残るなら、通知の payload に旧プロジェクトの `issue_key` が届きうることを ADR 0022 に書く)。
 - 結果: (未実施。試せなかった項目は「合格」ではなく「未検証」と書く)
 
-### V29 `GET /notifications` が既読にしないこと(notification の有効化の条件)
+### V29 `GET /notifications` が既読にしないこと
 
 - 出典: ADR 0022(2026-12-21 の追記。cto 決裁 第 4 報)と、同 2026-12-23 の追記(第 6 報)
-- 位置づけ: だれかが `backlog.notification` を購読する**前の必須の確認**。マージの条件ではない。既存のツールだけで測れる(`events=true` は要らない)。
+- 位置づけ(2026-12-24 に変更): 既定を有効にする PR のマージの条件だったが、利用者が危険を受け入れ、測らずにマージした(ADR 0022 の 2026-12-24 の追記)。**デプロイの前に測ることを強く勧める**。既存のツールだけで測れる(Events は要らない)。
 - 手順: `logbutler_notification_count`(`already_read=false`)→ `logbutler_notification_list` → もう一度 `logbutler_notification_count`(`already_read=false`)。測り終えるまで、Backlog の画面で通知を開かない。1 回目の count が 1 以上で、一覧に未読(`alreadyRead: false`)が 1 件以上あるときだけ有効(0 件なら「測れていない」)。
 - 期待結果: 2 回の count が同じ(取得しただけでは既読にならない)。違えば、notification を Events から外す。
-- 結果: **未実測**。マージの根拠は公式文書(既読にするのは別の API の `POST /notifications/markAsRead`。GET が既読にしないという明文は無い): https://developer.nulab.com/ja/docs/backlog/api/2/count-notification/ 、 https://developer.nulab.com/ja/docs/backlog/api/2/reset-unread-notification-count/
+- 結果: **未実測**。根拠は公式文書だけ(既読にするのは別の API の `POST /notifications/markAsRead`。GET が既読にしないという明文は無い): https://developer.nulab.com/ja/docs/backlog/api/2/count-notification/ 、 https://developer.nulab.com/ja/docs/backlog/api/2/reset-unread-notification-count/
 
 ### V30 同じ課題に続けてコメントしたときの通知 ID の並び
 
@@ -388,7 +388,7 @@ Logbutler の前段に Cloudflare MCP Server Portals を置く場合だけ実施
 
 ## J. スキルの配信(ADR 0023)
 
-前提: 下流へデプロイし、`/mcp?skills=true` で直接つないだときに `skills/list` が 4 本を返すこと。書き込み(issue-create)を試すときは検証用プロジェクトでだけ行う。Portal がクエリを保持するか(P3)を先に確かめる。
+前提: 下流へデプロイし、`/mcp` で直接つないだときに `skills/list` が 4 本を返すこと。書き込み(issue-create)を試すときは検証用プロジェクトでだけ行う。既定が無効の版(2026-12-24 の変更より前)で測るときは、`?skills=true` を付ける(以下の手順の URL も同じ。新しい版では付けても付けなくても同じ)。
 
 ### V33 Portal 経由でスキルがどう見えるか
 
@@ -452,7 +452,7 @@ Logbutler 本体(src)は長さを検証せず、Backlog の応答(`api_error` �
 | V26 | 山かっこのプレースホルダの GitHub での描画(仕様の U5) | ADR 0019 |
 | V27 | Portal の「ツール名が 40 文字を超える」警告が消えること | ADR 0020 |
 | V28 | 認可マトリクス(プロジェクトから外れたあとの `/notifications` を含む) | ADR 0022 |
-| V29 | `GET /notifications` が既読にしない(notification の有効化の条件) | ADR 0022 |
+| V29 | `GET /notifications` が既読にしない | ADR 0022 |
 | V30 | 同じ課題に続けてコメントしたときの通知 ID の並び | ADR 0022 |
 | V31 | Portal 経由の `events/stream` で `Mcp-Name` の不一致が出ない | ADR 0022 |
 | V32 | Portal が `subscriptions/listen` を呼ぶか | ADR 0022 |

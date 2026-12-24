@@ -1,4 +1,4 @@
-# ADR 0023: Logbutler の MCP ツールを使うためのスキルを、MCP の Skills extension で配る(opt-in)
+# ADR 0023: Logbutler の MCP ツールを使うためのスキルを、MCP の Skills extension で配る(2026-12-24 から既定で有効)
 
 - 状態: 採用(2026-12-21。利用者の決定と、cto の決裁 第 4 報(迷っている点 4)と第 4 報の追補 2(1)が済んでいる。マージ前の独立レビュー(verifier・Sol・Carbon)の採否は下の表のとおり)
 - 関連: ADR 0002(ステートレス。capabilities の見張り)、ADR 0007(応答サイズの上限。スキルは対象外)、ADR 0008(フラグを環境変数にしない・URL クエリ)、ADR 0018(R2 の binding で prepare の有無が変わる)、ADR 0019(固定の文書の型)、ADR 0021(SDK の createMcpHandler)、ADR 0022(Events。opt-in の判定を同じ 1 か所に置く)
@@ -122,3 +122,12 @@ verifier・Sol・Carbon の指摘と採否。
 - **cto の決裁 第 6 報(C)**: 利用者がこの危険を受け入れること、クエリ付きの `resource` の E2E を入れること、「Portal 経由の opt-in は未検証」と明記することを条件に認めた
 - **P3 の位置づけ**: マージの条件から外し、Portal 経由で `skills=true` を有効にする前の必須の確認にする。落ちたら代替を作らずに再上申する。直接の接続では使えるので、自動では revert しない
 - **根拠と限界**: Cloudflare の文書(https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/ )は、元の URL に接続すると書いているが、クエリを保つとは明記していない。認可の側は、`/authorize` と `/token` の `resource` がクエリ付きの URL でも通ることを E2E で固定した(`test/e2e/client-control.test.ts`)。実際の Portal が何を送るかは未確認
+
+## 追記(2026-12-24): 既定で有効にする
+
+再審議条件の「利用者がスキルを既定で有効にしたい」に当たり、cto の決裁 第 7 報(条件付き承認)を受けた。経緯・上書きした決裁・止める手段は、ADR 0022 の同じ日の追記にまとめた。スキルに固有の点だけを書く。
+
+- 省略・空・`skills=true` は有効、`skills=false` だけが無効。上の「opt-in」「空(= 無効)」「クエリが無ければ、capability も resources も出さない」は、`skills=false` のときの説明に変わる
+- guide には必須のツールが無いので、`skills=false` を付けない限り、どの接続でも 1 本以上を配る
+- **利用者が受け入れ直した危険**: 課題を作るスキルが全員に見える。書き込みを自動承認するクライアントでは、確認なしに書き込まれうる(記録は ADR 0022 の追記)
+- `resources` の広告が既定の接続に出る。旧版のクライアントは `resources/list` を呼びうるので、旧版の initialize でも一覧とツールの呼び出しが動くことを E2E で固定した

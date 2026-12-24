@@ -1,6 +1,6 @@
 /**
- * 2 つの opt-in(`events=true` は ADR 0022、`skills=true` は ADR 0023)を同じ接続で使ったときの挙動を、
- * Worker 全体への HTTP で確かめる。両方を付ければ両方が動き、片方だけならもう片方は出ない。Backlog はモック。
+ * Events(`events`。ADR 0022)とスキル(`skills`。ADR 0023)を同じ接続で使ったときの挙動を、
+ * Worker 全体への HTTP で確かめる。両方を指定すれば両方が動き、片方を false にすればそちらは出ない。Backlog はモック。
  */
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -103,23 +103,25 @@ describe("E2E: skills=true と events=true の併用", () => {
     },
   );
 
-  it("skills=true だけなら Events は出ない", async () => {
+  it("skills=true&events=false なら Events は出ない", async () => {
     const token = await login();
     mockOutboundFetch({});
-    const caps = await capabilities(token, "skills=true");
+    const query = "skills=true&events=false";
+    const caps = await capabilities(token, query);
     expect(Object.keys(caps.extensions as object)).toEqual([SKILLS_ID]);
-    expect(skillNames(await skillsList(token, "skills=true"))).toEqual(SKILL_NAMES);
-    expect((await eventsList(token, "skills=true")).error?.code).toBe(-32601);
+    expect(skillNames(await skillsList(token, query))).toEqual(SKILL_NAMES);
+    expect((await eventsList(token, query)).error?.code).toBe(-32601);
   });
 
-  it("events=true だけならスキルも resources も出ない", async () => {
+  it("events=true&skills=false ならスキルも resources も出ない", async () => {
     const token = await login();
     mockOutboundFetch({});
-    const caps = await capabilities(token, "events=true");
+    const query = "events=true&skills=false";
+    const caps = await capabilities(token, query);
     expect(Object.keys(caps.extensions as object)).toEqual([EVENTS_ID]);
     expect(caps.resources).toBeUndefined();
-    expect(eventNames(await eventsList(token, "events=true"))).toEqual(EVENT_NAMES);
-    expect((await skillsList(token, "events=true")).error?.code).toBe(-32601);
+    expect(eventNames(await eventsList(token, query))).toEqual(EVENT_NAMES);
+    expect((await skillsList(token, query)).error?.code).toBe(-32601);
   });
 
   it("併用しても events/stream は読み切らずに流れ、subscriptions/listen は待ち続けない", async () => {

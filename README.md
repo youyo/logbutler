@@ -86,9 +86,9 @@ MCP クライアント(Portal など)
 
 ツールの出力は、キーの形式が 2 通りある(logvalet と同じ混在。ADR 0004)。Backlog の生データ(`issue_get` や `issue_list` の `detail=full` など、Backlog の応答をそのまま返すもの)は **camelCase**(`issueKey`、`createdUser`)。Logbutler が加工した出力(分析系・`user_me`・`search`、`issue_get` / `issue_list` の `detail=summary`)は **snake_case**(`issue_key`、`project_key`)。形式を揃えたいときは、`detail=summary` を使う。
 
-### スキル(MCP の Skills extension。opt-in)
+### スキル(MCP の Skills extension。既定で有効)
 
-Logbutler のツールを上手に使うための手順書(スキル。日本語)を、MCP の Skills extension(SEP-2640、`io.modelcontextprotocol/skills`)で配る。**既定は無効**で、接続 URL に `skills=true` を付けたときだけ配る(例 `/mcp?skills=true`、`/mcp?toolsets=issue,meta&skills=true`)。クエリが無ければ、capability も resources も広告しない。`skills` の値が `true` / `false` 以外・重複・綴りの表記ゆれ(`skill` `Skills` など)は 400 `invalid_query`。詳細は ADR 0023。
+Logbutler のツールを上手に使うための手順書(スキル。日本語)を、MCP の Skills extension(SEP-2640、`io.modelcontextprotocol/skills`)で配る。**既定で有効**で、接続 URL に何も付けなくても配る。使わない接続では `skills=false` を付ける(例 `/mcp?skills=false`)。そのときは capability も resources も広告しない。`skills=true` と空は、付けないのと同じ。`skills` の値が `true` / `false` 以外・重複・綴りの表記ゆれ(`skill` `Skills` など)は 400 `invalid_query`。詳細は ADR 0023。
 
 綴り違いの 400 は意図した非互換: 正規化(小文字にして `_` `-` 空白を除く)すると `skill` か `skills` に一致するのに、正確に `skills` でないキー(`skill`・`SKILLS`・`skill_s` など)は、無視せず 400 にする。すでにこれらのキーを URL に付けている接続は、`skills` に直すまで 400 になる。`enable_skills` `skillset` `skills[]` などの無関係のキーは無視する(有効にもならない)。
 
@@ -101,14 +101,16 @@ Logbutler のツールを上手に使うための手順書(スキル。日本語
 
 - 配るスキルは、その接続で公開されるツール(`toolsets`・`read_only`・R2 の binding の有無)で決まる。必須のツールが欠けたスキルは配らない(`read_only=true` では issue-create が出ない)。任意のツールが欠けたら、本文の末尾にその接続で使えないツールを並べる
 - 書き込みの前の確認は、ツールの注釈(`readOnlyHint` など)とクライアントの確認の仕組みに任せる。スキルは別の承認を求めない。クライアントが自動承認の設定だと、issue-create の書き込みは確認なしに実行される(利用者の決定で受け入れた危険)
-- **Cloudflare の MCP Portal 経由の `skills=true` は未検証**(Portal が登録 URL のクエリを保つかを測っていない)。落ちる場合、Portal 経由ではスキルが配られず、直接の接続でだけ使える。Portal の登録に付ける前に [docs/manual-verification.md](docs/manual-verification.md) の P3 と V33 を確かめる
+- **Cloudflare の MCP Portal 経由の `skills=false` は未検証**(Portal が登録 URL のクエリを保つかを測っていない。[docs/manual-verification.md](docs/manual-verification.md) の P3)。落ちる場合、Portal 経由では登録ごとに止められない
 - 受け取れるクライアント(公式ドキュメントの記述。実機では未確認): Claude Code v2.1.331 以降(claude.ai のコネクタ経由は v2.1.347 以降。`/mcp` の View skills や `/<サーバー名>:<スキル名>` で使う)と、claude.ai・デスクトップ・モバイルのチャット(コネクタ経由)。**`claude -p`・Agent SDK・GitHub Actions では使えない**
 - (公式ドキュメントの記述。実機では未確認)Team / Enterprise のプランでは、組織の管理者が「Skills over MCP」を有効にするまで使えない(2027-01-21 から既定で有効)
 - Portal 経由では URI にサーバー ID が前置きされる(公式ドキュメントの記述。`skill://<サーバー ID>/guide/SKILL.md`)。見え方(V33・V34)は未検証([実機確認リスト](docs/manual-verification.md))
 
-## Events(beta。`events=true` で opt-in)
+## Events(beta。既定で有効)
 
-接続 URL に `events=true` を付けると(`/mcp?events=true`)、MCP Events(SEP-3415)で Backlog の更新を **push** で受け取れる(ADR 0022)。付けなければ Events は宣言されず、`events/*` は未対応のまま。不正な値(`events=yes`)・綴り違い(`event=true`)・重複は 400。
+MCP Events(SEP-3415)で Backlog の更新を **push** で受け取れる(ADR 0022)。接続 URL に何も付けなくても使える。受け取れるのは MCP 2026-07-28 で接続するクライアントだけで、旧版の接続には Events は出ない(ツールとスキルは旧版でも使える)。クライアントが購読するまで、Events のために Backlog を呼ぶことはない。使わない接続では `events=false` を付ける(`/mcp?events=false`)。そのときは Events を宣言せず、`events/*` は未対応になる。`events=true` と空は、付けないのと同じ。不正な値(`events=yes`)・綴り違い(`event=true`)・重複は 400。
+
+**`toolsets` / `read_only` とは連動しない**。`/mcp?toolsets=issue` のように絞った接続にも Events は出る。止めるには `events=false` を付ける。
 
 - **beta**。仕様・SDK とも実験的で、形が変わりうる
 - 届け方は push だけ(`events/stream`。`events/poll` と webhook は出さない)。Logbutler は 30 秒ごとに、**利用者自身の Backlog の権限で** Backlog を確かめる
@@ -129,8 +131,9 @@ Logbutler のツールを上手に使うための手順書(スキル。日本語
 - notification の payload: `notification_id`・`reason`・`reason_name`・`project_key`・`issue_key`・`comment_id`・`sender_id`・`created`・`url`(課題を持たない通知では、課題とコメントの項目は無い)
 - Backlog のトークンが使えなくなると、stream は閉じ、再接続は HTTP 401 になる(クライアントがトークンを更新すれば続く)。参照しているプロジェクトに 403 / 404 が返ると、購読は forbidden で終わる
 - 同じ利用者が stream を何本も開くと、その本数だけ Backlog を呼ぶ(本数は制限しない)。運用者が特定の利用者の stream をすぐに止める手順は runbook 5-4
-- **Cloudflare の MCP Portal 経由の `events=true` は未検証**(P3。Portal が登録 URL のクエリを保つかを測っていない)。落ちる場合、Portal 経由では Events が使えず、直接の接続でだけ使える。Portal の登録に付ける前に [docs/manual-verification.md](docs/manual-verification.md) の P3 を確かめる
-- 実機での確認項目は `docs/manual-verification.md` の V28〜V32、有効化の手順は `plans/events-rollout.md`
+- **Cloudflare の MCP Portal で使うなら、その登録の「Require user auth」を必ず有効にする**。無効だと、管理者の資格で取ったイベントが Portal の利用者全員に届く
+- **Portal 経由の `events=false` は未検証**(P3。Portal が登録 URL のクエリを保つかを測っていない)。落ちる場合、Portal 経由では登録ごとに止められず、止める手段はロールバックだけになる
+- 実機での確認項目は `docs/manual-verification.md` の V28〜V32、デプロイの前後の手順は `plans/events-rollout.md`
 
 ## 開発
 

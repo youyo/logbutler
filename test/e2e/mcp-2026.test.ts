@@ -258,13 +258,13 @@ describe("E2E 12-2b: SDK 2.6.0 で変わった応答(ADR 0022 の 2026-12-21 の
     expect(calls).toHaveLength(0);
   });
 
-  it("Mcp-Name つきの events/subscribe は 404 / -32601(Events はまだ提供しない)", async () => {
+  it("events=false なら、Mcp-Name つきの events/subscribe は 404 / -32601(Events を提供しない)", async () => {
     const { token, calls } = await loggedIn();
     const res = await modernRequest(
       token,
       "events/subscribe",
       { name: "x", arguments: {} },
-      { headers: { "Mcp-Name": "x" } },
+      { url: `${MCP_URL}?events=false`, headers: { "Mcp-Name": "x" } },
     );
     expect(res.status).toBe(404);
     expect((await errorBody(res)).error?.code).toBe(-32601);
